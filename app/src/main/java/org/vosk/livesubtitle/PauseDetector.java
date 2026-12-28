@@ -53,21 +53,14 @@ final class PauseDetector {
         return result;
     }
 
-    /** Times to cut at, from 0 to the duration, at the longest pause in reach so no word is split. */
-    static List<Double> cuts(List<Pause> pauses, double duration, double maxPiece) {
-        List<Double> cuts = new ArrayList<>();
-        double last = 0;
-        cuts.add(last);
-        while (duration - last > maxPiece) {
-            Pause best = null;
-            for (Pause pause : pauses) {
-                if (pause.middle() <= last + maxPiece * 0.4 || pause.middle() >= last + maxPiece) continue;
-                if (best == null || pause.length() > best.length()) best = pause;
-            }
-            last = best == null ? last + maxPiece : best.middle();
-            cuts.add(last);
+    /** Where to end a piece that starts at {@code from}: at the longest pause in reach, so no word is split. */
+    static double cut(List<Pause> pauses, double from, double duration, double maxPiece) {
+        if (duration - from <= maxPiece) return duration;
+        Pause best = null;
+        for (Pause pause : pauses) {
+            if (pause.middle() <= from + maxPiece * 0.6 || pause.middle() >= from + maxPiece) continue;
+            if (best == null || pause.length() > best.length()) best = pause;
         }
-        cuts.add(duration);
-        return cuts;
+        return best == null ? from + maxPiece : best.middle();
     }
 }

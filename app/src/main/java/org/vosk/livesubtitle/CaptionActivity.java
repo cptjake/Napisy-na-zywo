@@ -47,6 +47,8 @@ public class CaptionActivity extends AppCompatActivity {
     private Button toggle;
     private TextView status;
     private View lastFile;
+    private Button layOut;
+    private TextView draftNote;
     private boolean downloading;
     private boolean showsLayout;
 
@@ -63,6 +65,8 @@ public class CaptionActivity extends AppCompatActivity {
         toggle = findViewById(R.id.caption_toggle);
         status = findViewById(R.id.caption_status);
         lastFile = findViewById(R.id.caption_last_file);
+        layOut = findViewById(R.id.caption_lay_out);
+        draftNote = findViewById(R.id.caption_draft_note);
 
         ArrayAdapter<CaptionLanguage> adapter = new ArrayAdapter<>(
                 this, android.R.layout.simple_spinner_item, CaptionLanguage.values());
@@ -87,6 +91,7 @@ public class CaptionActivity extends AppCompatActivity {
             status.setText(R.string.caption_requires_android_10);
             return;
         }
+        layOut.setOnClickListener(v -> layOutDraft());
         toggle.setOnClickListener(v -> {
             if (CaptionService.isRunning()) {
                 CaptionService.stop(this);
@@ -128,13 +133,18 @@ public class CaptionActivity extends AppCompatActivity {
             status.setText(getString(R.string.caption_layout, layout));
             showsLayout = true;
         } else if (showsLayout) {
-            status.setText(R.string.caption_layout_done);
+            status.setText("");
             showsLayout = false;
         }
+        boolean draft = !running && PendingBook.load(this) != null;
+        layOut.setVisibility(draft ? View.VISIBLE : View.GONE);
+        layOut.setEnabled(!downloading);
+        draftNote.setVisibility(draft ? View.VISIBLE : View.GONE);
+        if (draft) draftNote.setText(getString(R.string.caption_draft, PendingBook.problem(this)));
         toggle.setEnabled(!downloading);
         languages.setEnabled(!running && !downloading);
         String name = prefs.getString(CaptionService.PREF_LAST_NAME, null);
-        lastFile.setVisibility(name == null ? View.GONE : View.VISIBLE);
+        lastFile.setVisibility(name == null || running ? View.GONE : View.VISIBLE);
         ((TextView) findViewById(R.id.caption_last_name)).setText(name);
     }
 
@@ -154,13 +164,26 @@ public class CaptionActivity extends AppCompatActivity {
         } else if (!language.isReady(this)) {
             download(language.label, language.url(), language.directory(getApplicationContext()));
         } else if (book.isChecked() && !BookModel.isReady(this)) {
-            offerBookModel();
-        } else if (microphone.isChecked()) {
-            CaptionService.start(this, language, null);
+            offerBookModel(this::startCapture);
+        } else {
+            startCapture();
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private void startCapture() {
+        if (microphone.isChecked()) {
+            CaptionService.start(this, (CaptionLanguage) languages.getSelectedItem(), null);
         } else {
             startActivityForResult(getSystemService(MediaProjectionManager.class)
                     .createScreenCaptureIntent(), REQUEST_PROJECTION);
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private void layOutDraft() {
+        if (BookModel.isReady(this)) CaptionService.layOut(this);
+        else offerBookModel(() -> { });
     }
 
     private boolean granted(String permission) {
@@ -193,17 +216,13 @@ public class CaptionActivity extends AppCompatActivity {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private void offerBookModel() {
+    private void offerBookModel(Runnable later) {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.caption_book_title)
                 .setMessage(getString(R.string.caption_book_message, BookModel.DOWNLOAD_MEGABYTES))
                 .setPositiveButton(R.string.caption_book_download, (dialog, which) -> download(
                         getString(R.string.caption_book_name), BookModel.URL, BookModel.directory(this)))
-                .setNegativeButton(R.string.caption_book_later, (dialog, which) -> {
-                    book.setChecked(false);
-                    prefs.edit().putBoolean(CaptionService.PREF_BOOK, false).apply();
-                    continueStart();
-                })
+                .setNegativeButton(R.string.caption_book_later, (dialog, which) -> later.run())
                 .show();
     }
 
@@ -230,6 +249,10 @@ public class CaptionActivity extends AppCompatActivity {
                 status.setText(failure == null
                         ? getString(R.string.caption_downloaded)
                         : getString(R.string.caption_download_failed, failure));
+                if (failure == null && target.equals(BookModel.directory(this))
+                        && PendingBook.load(this) != null && !CaptionService.isRunning()) {
+                    CaptionService.layOut(this);
+                }
             });
         }, "model-download").start();
     }

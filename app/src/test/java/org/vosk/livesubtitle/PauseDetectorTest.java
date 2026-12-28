@@ -19,6 +19,7 @@ public class PauseDetectorTest {
         assertEquals(2, pauses.size());
         assertEquals(5.0, pauses.get(1).start, 1e-6);
         assertEquals(1.0, pauses.get(1).length(), 1e-6);
-        assertEquals(Arrays.asList(0.0, 5.5, 10.0), PauseDetector.cuts(pauses, 10, 6));
+        assertEquals(5.5, PauseDetector.cut(pauses, 0, 10, 6), 1e-6);
+        assertEquals(10, PauseDetector.cut(pauses, 5.5, 10, 6), 1e-6);
     }
 }

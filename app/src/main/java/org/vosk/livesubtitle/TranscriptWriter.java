@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.util.Log;
 
 import androidx.annotation.RequiresApi;
 
@@ -27,6 +28,7 @@ import java.util.Locale;
 @RequiresApi(Build.VERSION_CODES.Q)
 final class TranscriptWriter {
     static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Napisy";
+    private static final String DRAFT = "_szkic";
 
     private final ContentResolver resolver;
     private final String title;
@@ -36,15 +38,27 @@ final class TranscriptWriter {
     private Uri uri;
     private String name;
 
-    TranscriptWriter(Context context, String language) throws IOException {
+    /** @param draft whether the file is to be replaced by {@link #rewrite} and should say so in its name */
+    TranscriptWriter(Context context, String language, boolean draft) throws IOException {
         Date now = new Date();
         resolver = context.getContentResolver();
         title = "Transkrypcja: " + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(now);
         subtitle = "Język: " + language;
-        name = "Napisy_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).format(now) + ".txt";
+        name = "Napisy_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).format(now)
+                + (draft ? DRAFT : "") + ".txt";
         uri = create(name, "text/plain");
         out = open(uri);
         write(title + "\n" + subtitle + "\n\n");
+    }
+
+    /** Reopens a finished draft, only to rewrite it. */
+    TranscriptWriter(Context context, PendingBook draft) {
+        resolver = context.getContentResolver();
+        title = draft.title;
+        subtitle = draft.subtitle;
+        name = draft.name;
+        uri = draft.uri;
+        out = null;
     }
 
     void append(String text) throws IOException {
@@ -64,6 +78,14 @@ final class TranscriptWriter {
         return name;
     }
 
+    String title() {
+        return title;
+    }
+
+    String subtitle() {
+        return subtitle;
+    }
+
     /** Finishes the file, or removes it when nothing was recognized. */
     void close(boolean asDocument) throws IOException {
         out.close();
@@ -77,7 +99,7 @@ final class TranscriptWriter {
 
     /** Swaps the closed file for the same session laid out as a book. */
     void rewrite(List<BookFormatter.Block> blocks, boolean asDocument, boolean timestamps) throws IOException {
-        String base = name.substring(0, name.lastIndexOf('.')) + "_ksiazka";
+        String base = name.substring(0, name.lastIndexOf('.')).replace(DRAFT, "");
         if (asDocument) {
             replaceWith(base + ".docx", TranscriptDocument.MIME_TYPE, stream ->
                     TranscriptDocument.write(stream, title, subtitle, blocks, timestamps));
@@ -102,7 +124,11 @@ final class TranscriptWriter {
             resolver.delete(replacement, null, null);
             throw e;
         }
-        resolver.delete(uri, null, null);
+        try {
+            resolver.delete(uri, null, null);
+        } catch (SecurityException e) {
+            Log.w("TranscriptWriter", "Cannot delete the draft", e); // it is only left over
+        }
         uri = replacement;
         name = nameOf(replacement, newName);
     }

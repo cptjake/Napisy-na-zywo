@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -24,6 +25,7 @@ final class BookTranscriber {
     static final int SAMPLE_RATE = 16000;
 
     private static final double MAX_PIECE_SECONDS = 30;
+    private static final int MAX_SCRAP_WORDS = 6;
     private static final int FRAME_SAMPLES = (int) (SAMPLE_RATE * PauseDetector.FRAME);
 
     interface Progress {
@@ -34,29 +36,68 @@ final class BookTranscriber {
     private BookTranscriber() {}
 
     /** @return the words, or null if the progress listener gave up */
-    static List<BookFormatter.Word> transcribe(File pcm, File model, int threads, Progress progress)
+    static List<BookFormatter.Word> transcribe(File pcm, File model, boolean english, int threads,
+                                               Progress progress)
             throws IOException {
         try (RandomAccessFile file = new RandomAccessFile(pcm, "r")) {
             long samples = file.length() / 2;
-            List<PauseDetector.Pause> pauses = PauseDetector.pauses(loudness(file, samples));
-            List<Double> cuts = PauseDetector.cuts(pauses, (double) samples / SAMPLE_RATE, MAX_PIECE_SECONDS);
+            float[] loudness = loudness(file, samples);
+            List<PauseDetector.Pause> pauses = PauseDetector.pauses(loudness);
+            double duration = (double) samples / SAMPLE_RATE;
+            float gain = gain(loudness);
             List<String> texts = new ArrayList<>();
             List<Double> starts = new ArrayList<>();
             OfflineRecognizer recognizer = recognizer(model, threads);
             try {
-                for (int i = 0; i + 1 < cuts.size(); i++) {
-                    if (!progress.onProgress(i * 100 / (cuts.size() - 1))) return null;
-                    long from = (long) (cuts.get(i) * SAMPLE_RATE);
-                    long to = Math.min(samples, (long) (cuts.get(i + 1) * SAMPLE_RATE));
-                    if (to - from >= SAMPLE_RATE / 5) {
-                        addWords(recognizer, read(file, from, (int) (to - from)), cuts.get(i), texts, starts);
+                double from = 0;
+                while (duration - from >= 0.2) {
+                    if (!progress.onProgress((int) (from / duration * 100))) return null;
+                    double to = PauseDetector.cut(pauses, from, duration, MAX_PIECE_SECONDS);
+                    int first = texts.size();
+                    float[] piece = read(file, (long) (from * SAMPLE_RATE), (int) ((to - from) * SAMPLE_RATE));
+                    for (int i = 0; i < piece.length; i++) {
+                        piece[i] = Math.max(-1, Math.min(1, piece[i] * gain));
                     }
+                    addWords(recognizer, piece, from, texts, starts);
+                    from = to < duration ? sentenceEnd(texts, starts, first, pauses, from, to) : to;
                 }
             } finally {
                 recognizer.release();
             }
+            if (english) dropForeignScrap(texts, starts);
             return withPauses(texts, starts, pauses);
         }
+    }
+
+    /** Quiet recordings are recognized badly. */
+    private static float gain(float[] loudness) {
+        float[] sorted = loudness.clone();
+        Arrays.sort(sorted);
+        float speech = sorted.length == 0 ? 0 : sorted[(int) (sorted.length * 0.9)];
+        return speech < 1e-4f ? 1 : Math.max(1, Math.min(30, 0.1f / speech));
+    }
+
+    /**
+     * The model punctuates best when a piece starts with a new sentence. So the next piece starts
+     * after the last sentence that ended in this one, and the words behind it are dropped.
+     *
+     * @return where the next piece starts
+     */
+    private static double sentenceEnd(List<String> texts, List<Double> starts, int first,
+                                      List<PauseDetector.Pause> pauses, double from, double to) {
+        for (int i = texts.size() - 2; i >= first && starts.get(i) > from + (to - from) * 0.3; i--) {
+            if (!texts.get(i).matches(".*\\p{L}{2}[.?!]")) continue;
+            for (PauseDetector.Pause pause : pauses) {
+                if (pause.middle() <= starts.get(i) || pause.start > starts.get(i + 1)
+                        || pause.middle() >= to || pause.length() < 0.25) continue;
+                while (texts.size() > i + 1) {
+                    texts.remove(texts.size() - 1);
+                    starts.remove(starts.size() - 1);
+                }
+                return pause.middle();
+            }
+        }
+        return to;
     }
 
     private static OfflineRecognizer recognizer(File model, int threads) {
@@ -69,6 +110,9 @@ final class BookTranscriber {
         modelConfig.setTokens(new File(model, "tokens.txt").getPath());
         modelConfig.setModelType("nemo_transducer");
         modelConfig.setNumThreads(threads);
+        // Without this file the model takes about 2 GB on ARM phones, and Android kills the app.
+        File settings = new File(model, "ort.config");
+        if (settings.exists()) modelConfig.setProvider("cpu:" + settings.getPath());
         OfflineRecognizerConfig config = new OfflineRecognizerConfig();
         config.setModelConfig(modelConfig);
         return new OfflineRecognizer(null, config);
@@ -89,7 +133,7 @@ final class BookTranscriber {
                 String piece = tokens[i].replace('\u2581', ' ');
                 String text = piece.trim();
                 if (text.isEmpty()) continue;
-                if (first || piece.startsWith(" ")) {
+                if (first || piece.startsWith(" ") || missesSpace(texts.get(texts.size() - 1), text)) {
                     texts.add(text);
                     starts.add(offset + times[i]);
                     first = false;
@@ -102,19 +146,47 @@ final class BookTranscriber {
         }
     }
 
-    private static List<BookFormatter.Word> withPauses(List<String> texts, List<Double> starts,
-                                                       List<PauseDetector.Pause> pauses) {
-        List<BookFormatter.Word> words = new ArrayList<>();
-        int next = 0;
-        for (int i = 0; i < texts.size(); i++) {
-            double end = i + 1 < texts.size() ? starts.get(i + 1) : Double.POSITIVE_INFINITY;
-            double longest = 0;
-            for (; next < pauses.size() && pauses.get(next).middle() < end; next++) {
-                if (pauses.get(next).middle() >= starts.get(i)) {
-                    longest = Math.max(longest, pauses.get(next).length());
-                }
+    /**
+     * Given the end of a word to start with, the model may take it for another language: "Mawa wypłata to."
+     * for "...up your data".
+     */
+    static void dropForeignScrap(List<String> texts, List<Double> starts) {
+        boolean foreign = false;
+        for (int i = 0; i < Math.min(MAX_SCRAP_WORDS, texts.size() - 1); i++) {
+            foreign |= texts.get(i).matches(".*[^\\p{ASCII}\\p{Punct}’‘“”…–—éèêëïñçáàâîôûüöä].*");
+            if (!texts.get(i).matches(".*[.?!]")) continue;
+            if (foreign) {
+                texts.subList(0, i + 1).clear();
+                starts.subList(0, i + 1).clear();
             }
-            words.add(new BookFormatter.Word(texts.get(i), starts.get(i), longest));
+            return;
+        }
+    }
+
+    /** The model writes "Unfortunately,90%". */
+    private static boolean missesSpace(String word, String next) {
+        return word.matches(".*\\p{L}[,;:?!]") && Character.isLetterOrDigit(next.codePointAt(0));
+    }
+
+    static List<BookFormatter.Word> withPauses(List<String> texts, List<Double> starts,
+                                               List<PauseDetector.Pause> pauses) {
+        double[] after = new double[texts.size()];
+        int word = -1; // the last one that starts before the pause ends
+        for (PauseDetector.Pause pause : pauses) {
+            while (word + 1 < texts.size() && starts.get(word + 1) < pause.end) word++;
+            int owner = word;
+            // Words are timed roughly, so one or more may seem to start within the pause.
+            while (owner >= 0 && starts.get(owner) > pause.start) {
+                boolean punctuated = owner > 0 && texts.get(owner - 1).matches(".*[.,;:?!]");
+                boolean early = starts.get(owner) < pause.middle();
+                if (early && !(punctuated && !texts.get(owner).matches(".*[.,;:?!]"))) break;
+                owner--;
+            }
+            if (owner >= 0) after[owner] = Math.max(after[owner], pause.length());
+        }
+        List<BookFormatter.Word> words = new ArrayList<>();
+        for (int i = 0; i < after.length; i++) {
+            words.add(new BookFormatter.Word(texts.get(i), starts.get(i), after[i]));
         }
         return words;
     }

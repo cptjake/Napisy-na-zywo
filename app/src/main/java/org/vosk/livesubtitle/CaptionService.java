@@ -39,7 +39,6 @@ import org.vosk.Recognizer;
 import org.vosk.android.StorageService;
 
 import java.io.BufferedOutputStream;
-import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -56,16 +55,18 @@ public class CaptionService extends Service {
     static final String PREFS = "captions";
     static final String PREF_LAST_URI = "last_uri";
     static final String PREF_LAST_NAME = "last_name";
-    static final String PREF_BOOK = "book";
+    static final String PREF_BOOK = "book_layout";
     static final String PREF_DOCUMENT = "document";
     static final String PREF_TIMESTAMPS = "timestamps";
 
     private static final String TAG = "CaptionService";
     private static final String ACTION_STOP = "stop";
+    private static final String ACTION_LAYOUT = "layout";
     private static final String EXTRA_LANGUAGE = "language";
     private static final String EXTRA_PROJECTION = "projection";
     private static final String CHANNEL = "captions";
     private static final int NOTIFICATION_ID = 1;
+    private static final int RESULT_NOTIFICATION_ID = 2;
     private static final int SAMPLE_RATE = 16000;
     private static final long SILENCE_HINT_MILLIS = 10000;
 
@@ -105,6 +106,12 @@ public class CaptionService extends Service {
                 .putExtra(EXTRA_PROJECTION, projectionResult));
     }
 
+    /** Lays out the pending draft. */
+    static void layOut(Context context) {
+        ContextCompat.startForegroundService(context,
+                new Intent(context, CaptionService.class).setAction(ACTION_LAYOUT));
+    }
+
     static void stop(Context context) {
         context.startService(new Intent(context, CaptionService.class).setAction(ACTION_STOP));
     }
@@ -122,8 +129,21 @@ public class CaptionService extends Service {
             else requestStop();
             return START_NOT_STICKY;
         }
-        Intent projectionResult = intent.getParcelableExtra(EXTRA_PROJECTION);
         if (worker != null) return START_NOT_STICKY;
+        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(
+                CHANNEL, getString(R.string.caption_channel), NotificationManager.IMPORTANCE_LOW));
+        getSystemService(NotificationManager.class).cancel(RESULT_NOTIFICATION_ID);
+        if (ACTION_LAYOUT.equals(intent.getAction())) {
+            running = true;
+            showLayoutProgress(0);
+            worker = new Thread(() -> {
+                String result = layOutAsBook(getSharedPreferences(PREFS, MODE_PRIVATE));
+                main.post(() -> finish(result));
+            }, "book-layout");
+            worker.start();
+            return START_NOT_STICKY;
+        }
+        Intent projectionResult = intent.getParcelableExtra(EXTRA_PROJECTION);
         startInForeground(projectionResult != null);
 
         CaptionLanguage language = CaptionLanguage.valueOf(intent.getStringExtra(EXTRA_LANGUAGE));
@@ -138,7 +158,7 @@ public class CaptionService extends Service {
                     }
                 }, main);
             }
-            overlay = new CaptionOverlay(this, this::requestStop);
+            overlay = new CaptionOverlay(this, this::overlayClosed);
         } catch (RuntimeException e) {
             Log.e(TAG, "Cannot start captions", e);
             finish(getString(R.string.caption_error, e.getMessage()));
@@ -166,6 +186,11 @@ public class CaptionService extends Service {
         super.onDestroy();
     }
 
+    private void overlayClosed() {
+        if (layoutPercent >= 0) removeOverlay(); // the layout goes on
+        else requestStop();
+    }
+
     private void requestStop() {
         stopping = true;
         if (overlay != null) overlay.showStatus(getString(R.string.caption_saving));
@@ -174,43 +199,41 @@ public class CaptionService extends Service {
     /** Worker thread: owns the recognizer, the audio record and the file. */
     private void run(CaptionLanguage language) {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        boolean asDocument = prefs.getBoolean(PREF_DOCUMENT, true);
-        boolean book = prefs.getBoolean(PREF_BOOK, true) && BookModel.isReady(this);
-        File recording = new File(getCacheDir(), "recording.pcm");
+        boolean book = prefs.getBoolean(PREF_BOOK, true) && BookModel.isSupported(this);
+        PendingBook.clear(this);
         String message;
         try {
-            TranscriptWriter writer = capture(language, prefs, asDocument, book ? recording : null);
-            if (writer.hasText()) {
-                rememberFile(prefs, writer);
-                if (book) layOutAsBook(writer, language, prefs, asDocument, recording);
-                message = getString(R.string.caption_saved, TranscriptWriter.FOLDER + "/" + writer.name());
-            } else {
+            TranscriptWriter writer = capture(language, prefs, book);
+            if (!writer.hasText()) {
                 message = getString(R.string.caption_nothing);
+            } else if (book) {
+                PendingBook.save(this, writer, language);
+                message = layOutAsBook(prefs);
+            } else {
+                message = getString(R.string.caption_saved, TranscriptWriter.FOLDER + "/" + writer.name());
             }
         } catch (IOException | RuntimeException e) {
             Log.e(TAG, "Captions failed", e);
             message = getString(R.string.caption_error, e.getMessage());
-        } finally {
-            recording.delete();
         }
         String result = message;
         main.post(() -> finish(result));
     }
 
     /** Shows live captions until stopped, and returns the writer with its file closed. */
-    private TranscriptWriter capture(CaptionLanguage language, SharedPreferences prefs, boolean asDocument,
-                                     File recording) throws IOException {
+    private TranscriptWriter capture(CaptionLanguage language, SharedPreferences prefs, boolean book)
+            throws IOException {
         AudioRecord record = null;
         try (Model model = new Model(modelPath(language));
              Recognizer recognizer = new Recognizer(model, SAMPLE_RATE)) {
-            TranscriptWriter writer = new TranscriptWriter(this, language.label);
+            TranscriptWriter writer = new TranscriptWriter(this, language.label, book);
             recognizer.setWords(true); // word times, for the formatter
             boolean english = language == CaptionLanguage.ENGLISH;
             boolean timestamps = prefs.getBoolean(PREF_TIMESTAMPS, false);
             fileFormatter = new TranscriptFormatter(TranscriptFormatter.FILE_WIDTH, timestamps, english);
             overlayFormatter = new TranscriptFormatter(TranscriptFormatter.NO_WRAP, false, english);
-            try (OutputStream pcm = recording == null ? null
-                    : new BufferedOutputStream(new FileOutputStream(recording))) {
+            try (OutputStream pcm = book
+                    ? new BufferedOutputStream(new FileOutputStream(PendingBook.recording(this))) : null) {
                 record = createRecord();
                 record.startRecording();
                 if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
@@ -220,7 +243,7 @@ public class CaptionService extends Service {
                 recognize(record, recognizer, writer, pcm);
             } finally {
                 try {
-                    writer.close(asDocument);
+                    writer.close(prefs.getBoolean(PREF_DOCUMENT, true));
                 } finally {
                     if (writer.hasText()) rememberFile(prefs, writer);
                 }
@@ -231,9 +254,17 @@ public class CaptionService extends Service {
         }
     }
 
-    /** Replaces the saved captions with a better transcript. If that fails, the captions stay. */
-    private void layOutAsBook(TranscriptWriter writer, CaptionLanguage language, SharedPreferences prefs,
-                              boolean asDocument, File recording) {
+    /**
+     * Worker thread: replaces the pending draft with a better transcript. If that fails, the draft
+     * and its recording stay, together with the reason.
+     *
+     * @return what to tell the user
+     */
+    private String layOutAsBook(SharedPreferences prefs) {
+        PendingBook draft = PendingBook.load(this);
+        if (draft == null) return getString(R.string.caption_nothing);
+        if (!BookModel.isReady(this)) return layoutFailed(getString(R.string.caption_layout_no_model));
+        PendingBook.setStarted(this);
         main.post(this::startLayoutPhase);
         // Capturing audio kept the phone awake; from here on nothing else does.
         PowerManager.WakeLock awake = getSystemService(PowerManager.class)
@@ -241,20 +272,30 @@ public class CaptionService extends Service {
         awake.acquire(MAX_LAYOUT_MILLIS);
         try {
             int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
-            List<BookFormatter.Word> words = BookTranscriber.transcribe(recording, BookModel.directory(this),
-                    threads, percent -> {
+            List<BookFormatter.Word> words = BookTranscriber.transcribe(PendingBook.recording(this),
+                    BookModel.directory(this), draft.english, threads, percent -> {
                         main.post(() -> showLayoutProgress(percent));
                         return !skipLayout;
                     });
-            if (words == null || words.isEmpty()) return;
-            writer.rewrite(new BookFormatter(language == CaptionLanguage.POLISH).format(words), asDocument,
+            if (words == null) return layoutFailed(getString(R.string.caption_layout_skipped));
+            if (words.isEmpty()) return layoutFailed(getString(R.string.caption_layout_no_words));
+            TranscriptWriter writer = new TranscriptWriter(this, draft);
+            writer.rewrite(new BookFormatter(draft.polish).format(words), prefs.getBoolean(PREF_DOCUMENT, true),
                     prefs.getBoolean(PREF_TIMESTAMPS, false));
             rememberFile(prefs, writer);
-        } catch (IOException | RuntimeException | LinkageError e) {
+            PendingBook.clear(this);
+            return getString(R.string.caption_layout_done, TranscriptWriter.FOLDER + "/" + writer.name());
+        } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError e) {
             Log.e(TAG, "Book layout failed", e);
+            return layoutFailed(getString(R.string.caption_layout_error, e.toString()));
         } finally {
             if (awake.isHeld()) awake.release();
         }
+    }
+
+    private String layoutFailed(String problem) {
+        PendingBook.setProblem(this, problem);
+        return problem;
     }
 
     private static void rememberFile(SharedPreferences prefs, TranscriptWriter writer) {
@@ -384,13 +425,23 @@ public class CaptionService extends Service {
 
     private void finish(String message) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        if (layoutPercent >= 0) {
+            getSystemService(NotificationManager.class).notify(RESULT_NOTIFICATION_ID,
+                    new NotificationCompat.Builder(this, CHANNEL)
+                            .setSmallIcon(R.drawable.ic_caption)
+                            .setContentTitle(message)
+                            .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+                            .setContentIntent(openApp())
+                            .setAutoCancel(true)
+                            .build());
+        }
         releaseUi();
         stopForeground(true);
         stopSelf();
     }
 
     private void startLayoutPhase() {
-        releaseCapture();
+        releaseProjection();
         showLayoutProgress(0);
     }
 
@@ -400,11 +451,13 @@ public class CaptionService extends Service {
         // The microphone or screen capture is over, so the service must no longer claim it.
         startForeground(NOTIFICATION_ID, notification(getString(R.string.caption_layout, percent),
                 getString(R.string.caption_layout_skip)), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        if (overlay != null) overlay.replaceText(getString(R.string.caption_layout_overlay, percent));
         notifyState();
     }
 
     private void releaseUi() {
-        releaseCapture();
+        removeOverlay();
+        releaseProjection();
         layoutPercent = -1;
         if (running) {
             running = false;
@@ -412,11 +465,14 @@ public class CaptionService extends Service {
         }
     }
 
-    private void releaseCapture() {
+    private void removeOverlay() {
         if (overlay != null) {
             overlay.remove();
             overlay = null;
         }
+    }
+
+    private void releaseProjection() {
         if (projection != null) {
             projection.stop();
             projection = null;
@@ -428,8 +484,6 @@ public class CaptionService extends Service {
     }
 
     private void startInForeground(boolean capturesPlayback) {
-        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(
-                CHANNEL, getString(R.string.caption_channel), NotificationManager.IMPORTANCE_LOW));
         Notification notification = notification(getString(R.string.caption_notification),
                 getString(R.string.caption_stop));
         if (capturesPlayback) {
@@ -444,15 +498,18 @@ public class CaptionService extends Service {
     private Notification notification(String title, String stopLabel) {
         PendingIntent stop = PendingIntent.getService(this, 0,
                 new Intent(this, CaptionService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, CaptionActivity.class), PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_caption)
                 .setContentTitle(title)
-                .setContentIntent(open)
+                .setContentIntent(openApp())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .addAction(0, stopLabel, stop)
                 .build();
+    }
+
+    private PendingIntent openApp() {
+        return PendingIntent.getActivity(this, 0,
+                new Intent(this, CaptionActivity.class), PendingIntent.FLAG_IMMUTABLE);
     }
 }

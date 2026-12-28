@@ -63,6 +63,12 @@ final class CaptionOverlay {
         if (history.length() == 0) show(message);
     }
 
+    /** Shows a message instead of the captions. */
+    void replaceText(String message) {
+        history.setLength(0);
+        show(message);
+    }
+
     void showPartial(String partial) {
         show(history + " " + partial);
     }

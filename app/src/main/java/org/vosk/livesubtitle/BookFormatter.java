@@ -57,6 +57,12 @@ final class BookFormatter {
         boolean opensParagraph;
         /** Set when this sentence opens a turn in a dialogue. */
         String speaker;
+        boolean heading;
+        /** Ends with a colon, before somebody's turn. */
+        boolean introduces;
+        /** Ends with a closing quotation mark, or continues a quotation. */
+        boolean quoteEnds;
+        boolean quoteGoesOn;
 
         String first() {
             return words.get(0);
@@ -77,7 +83,13 @@ final class BookFormatter {
     private static final double LABEL_PAUSE = 0.35;
     /** How much longer than between paragraphs the pauses around a heading are. */
     private static final double HEADING_PAUSE_RATIO = 1.4;
-    private static final int LONG_PARAGRAPH_WORDS = 110;
+    /** The usual length of a paragraph. */
+    private static final int PARAGRAPH_WORDS = 50;
+    private static final int MAX_QUOTED_SENTENCES = 5;
+    /** This many answered questions make a recording a conversation. */
+    private static final int MIN_ANSWERS = 3;
+    private static final double TURN_SCORE = 20;
+    private static final double MIN_LEAD_IN = 0.3;
     private static final int MAX_HEADING_WORDS = 7;
     private static final int MAX_INTRODUCTION_WORDS = 14;
 
@@ -100,6 +112,35 @@ final class BookFormatter {
             "jasne", "hej", "więc", "zatem", "jednak", "potem", "teraz", "wtedy", "wreszcie", "wczoraj",
             "dzisiaj", "dziś", "jutro", "może", "proszę", "przepraszam", "niestety", "owszem", "zresztą",
             "szczerze", "naprawdę", "oczywiście", "właśnie", "wiesz", "słuchaj");
+    /** Sentence openers that carry on the thought before. */
+    private static final Set<String> CONTINUES = set("and", "but", "or", "because", "later", "then", "that", "this",
+            "these", "those", "instead", "also", "in fact", "of course", "for example", "for instance", "even",
+            "otherwise", "still", "afterwards", "if", "all", "by");
+    private static final Set<String> POLISH_CONTINUES = set("a", "i", "ale", "lub", "albo", "bo", "bowiem", "potem", "później",
+            "wtedy", "to", "ta", "ten", "te", "tak", "też", "także", "również", "dlatego", "ponadto", "zresztą", "jednak",
+            "może", "na przykład");
+    private static final Set<String> REFERS_BACK = set("he", "she", "it", "they", "we", "you", "his", "her", "its",
+            "their", "there", "such");
+    private static final Set<String> POLISH_REFERS_BACK = set("on", "ona", "ono", "oni", "one", "jego", "jej", "ich", "tam", "nie");
+    private static final Set<String> OPENS = set("so", "unfortunately", "however", "finally", "now", "when", "once",
+            "let’s", "imagine", "consider", "suppose", "kiedy", "gdy", "więc", "niestety", "wreszcie");
+    /** Announce a new subject. */
+    private static final Set<String> TURNS = set("a teraz", "teraz", "na koniec", "and now", "now let’s", "next up");
+    private static final Set<String> SAYING = set("said", "says", "asked", "asks", "replied", "replies", "answered",
+            "answers", "told", "shouted", "whispered", "added", "yelled", "cried", "explained", "wondered", "thought");
+    private static final Set<String> POLISH_SAYING = set("powiedział", "powiedziała", "zapytał", "zapytała", "spytał",
+            "spytała", "odpowiedział", "odpowiedziała", "odparł", "odparła", "krzyknął", "krzyknęła", "szepnął",
+            "szepnęła", "dodał", "dodała", "pyta", "mówi", "odpowiada", "pytam", "mówię");
+    private static final Set<String> SUBJECTS = set("and", "i", "he", "she", "we", "they", "you", "who", "someone", "somebody",
+            "everyone", "people", "mother", "father", "mom", "dad", "man", "woman", "boss", "doctor");
+    private static final Set<String> OBJECTS = set("me", "him", "her", "us", "them", "you", "myself", "himself", "herself");
+    /** Words of somebody speaking rather than telling a story. */
+    private static final Set<String> SPOKEN = set("you", "your", "you’re", "we", "we’re", "our", "let’s", "i’m", "i’ll",
+            "i’d", "please");
+    private static final Set<String> THEN = set("and", "then", "so");
+    private static final Set<String> ASIDES = set("as", "like");
+    private static final Set<String> NOT_SAID = set("however", "though", "that", "when", "while", "with", "and", "but",
+            "if", "whether", "in", "for", "after", "before", "to", "as", "because", "too", "which", "who");
     private static final Set<String> CHAPTER_WORDS = set("chapter", "part", "rozdział", "część");
     private static final Set<String> TITLES = set("mr", "mrs", "ms", "dr", "prof", "st", "ul", "al", "pl",
             "np", "tzn", "tj", "św", "inż", "mgr", "płk", "gen", "vs");
@@ -119,7 +160,11 @@ final class BookFormatter {
             opens = s.pause >= paragraphPause;
         }
         markSpeakers(sentences, namesIn(words), paragraphPause);
-        return blocks(sentences, headingPause(sentences, paragraphPause));
+        markHeadings(sentences, headingPause(sentences, paragraphPause));
+        markIntroductions(sentences);
+        quoteReportedSpeech(sentences, !Double.isInfinite(paragraphPause));
+        groupIntoParagraphs(sentences);
+        return blocks(sentences);
     }
 
     private List<Sentence> sentences(List<Word> words) {
@@ -319,35 +364,206 @@ final class BookFormatter {
         return pauses.get(pauses.size() / 2) * HEADING_PAUSE_RATIO;
     }
 
-    private List<Block> blocks(List<Sentence> sentences, double headingPause) {
+    private static void markHeadings(List<Sentence> sentences, double headingPause) {
+        double pauseBefore = Double.POSITIVE_INFINITY;
+        boolean afterHeading = false;
+        for (int i = 0; i < sentences.size(); i++) {
+            Sentence s = sentences.get(i);
+            Sentence next = i + 1 < sentences.size() ? sentences.get(i + 1) : null;
+            // A recording that starts in mid-speech starts with a scrap of a sentence, not with a title.
+            boolean scrap = i == 0 && s.start < MIN_LEAD_IN;
+            s.heading = s.opensParagraph && !afterHeading && isHeading(s, next, scrap ? 0 : pauseBefore, headingPause);
+            afterHeading = s.heading;
+            pauseBefore = s.pause;
+        }
+    }
+
+    private static void markIntroductions(List<Sentence> sentences) {
+        for (int i = 0; i + 1 < sentences.size(); i++) {
+            Sentence s = sentences.get(i);
+            Sentence next = sentences.get(i + 1);
+            s.introduces = next.speaker != null && s.speaker == null && !s.heading && s.last().endsWith(".")
+                    && (s.opensParagraph && s.words.size() <= MAX_INTRODUCTION_WORDS
+                    || key(s.last()).equals(key(next.speaker)));
+            if (s.introduces) s.words.set(s.words.size() - 1, clean(s.last()) + ":");
+        }
+    }
+
+    /**
+     * Puts what follows "I asked," or "She replied," in quotation marks. The quotation may take several
+     * sentences: readers go through it in one breath and pause when it is over.
+     *
+     * @param pausesDiffer whether longer pauses stand out at all
+     */
+    private void quoteReportedSpeech(List<Sentence> sentences, boolean pausesDiffer) {
+        boolean inTurn = false;
+        for (int i = 0; i < sentences.size(); i++) {
+            Sentence s = sentences.get(i);
+            if (s.speaker != null || s.opensParagraph) inTurn = s.speaker != null;
+            int from = inTurn || s.heading ? -1 : reportedSpeech(s);
+            if (from < 0) continue;
+            int last = i;
+            while (last + 1 < sentences.size() && !sentences.get(last + 1).opensParagraph
+                    && stillSpeaking(sentences.get(last), sentences.get(last + 1), pausesDiffer)
+                    && reportedSpeech(sentences.get(last + 1)) < 0) last++;
+            if (last - i >= MAX_QUOTED_SENTENCES) last = i; // no telling where it ends
+            if (polish) s.words.set(from - 1, clean(s.words.get(from - 1)) + ":");
+            s.words.set(from, openingQuote() + TranscriptFormatter.capitalize(s.words.get(from)));
+            Sentence end = sentences.get(last);
+            String word = end.last();
+            end.words.set(end.words.size() - 1, polish && word.endsWith(".")
+                    ? word.substring(0, word.length() - 1) + "”." : word + "”");
+            end.quoteEnds = true;
+            for (int j = i; j < last; j++) sentences.get(j).quoteGoesOn = true;
+            i = last;
+        }
+    }
+
+    private boolean stillSpeaking(Sentence now, Sentence next, boolean pausesDiffer) {
+        if (backToStory(next)) return false;
+        if (polish) return pausesDiffer;
+        if (now.last().endsWith("?")) return next.last().endsWith("?");
+        for (String word : next.words) if (SPOKEN.contains(key(word))) return true;
+        return next.text().matches("(.* )?I (mean|think|want|don’t)\\b.*");
+    }
+
+    /** "And he walked out." */
+    private static boolean backToStory(Sentence s) {
+        return s.words.size() > 1 && THEN.contains(key(s.first())) && SUBJECTS.contains(key(s.words.get(1)));
+    }
+
+    /** @return the index of the first word somebody is reported to have said, or -1 */
+    private int reportedSpeech(Sentence s) {
+        if (s.text().matches(".*[„“”].*") || !polish && s.text().contains(", that ")) return -1;
+        for (int i = polish ? 0 : 1; i + 1 < s.words.size(); i++) {
+            if (!s.words.get(i).matches(".*[,:]")) continue;
+            String next = key(s.words.get(i + 1));
+            boolean capital = Character.isUpperCase(s.words.get(i + 1).codePointAt(0));
+            if (polish) {
+                if (POLISH_SAYING.contains(key(s.words.get(i))) && capital) return i + 1;
+                continue;
+            }
+            int verb = i >= 2 && OBJECTS.contains(key(s.words.get(i))) ? i - 1 : i; // "she told me,"
+            if (!SAYING.contains(key(s.words.get(verb)))) continue;
+            String subject = s.words.get(verb - 1);
+            boolean somebody = SUBJECTS.contains(key(subject)) || Character.isUpperCase(subject.codePointAt(0));
+            boolean aside = verb >= 2 && ASIDES.contains(key(s.words.get(verb - 2))); // "as I said,"
+            if (somebody && !aside && !NOT_SAID.contains(next) && !next.endsWith("ly") && !next.endsWith("ing")) {
+                return i + 1;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Readers may pause after every sentence, so pauses alone don't show where paragraphs begin.
+     * Weighs them against what the sentences open with and how long book paragraphs usually are,
+     * and picks the best division of each stretch of plain text.
+     */
+    private void groupIntoParagraphs(List<Sentence> sentences) {
+        double mean = 0;
+        double deviation = 0;
+        for (Sentence s : sentences) mean += logPause(s) / sentences.size();
+        for (Sentence s : sentences) deviation += Math.pow(logPause(s) - mean, 2) / sentences.size();
+        deviation = Math.max(0.25, Math.sqrt(deviation));
+        int answers = 0;
+        for (int i = 1; i < sentences.size(); i++) if (answers(sentences.get(i - 1), sentences.get(i))) answers++;
+        boolean conversation = answers >= MIN_ANSWERS;
+
+        int from = 0;
+        while (from < sentences.size()) {
+            Sentence first = sentences.get(from);
+            int to = from + 1;
+            if (first.heading) {
+                from = to;
+                continue;
+            }
+            while (to < sentences.size() && sentences.get(to).speaker == null && !sentences.get(to).heading
+                    && !(sentences.get(to).introduces && sentences.get(to).opensParagraph)
+                    && !(first.speaker != null && sentences.get(to).opensParagraph)) to++;
+            if (first.speaker == null) group(sentences.subList(from, to), mean, deviation, conversation);
+            else for (Sentence s : sentences.subList(from + 1, to)) s.opensParagraph = false;
+            from = to;
+        }
+    }
+
+    private static boolean answers(Sentence question, Sentence answer) {
+        return question.pause >= MIN_PARAGRAPH_PAUSE && question.last().endsWith("?") && !answer.last().endsWith("?");
+    }
+
+    private void group(List<Sentence> run, double mean, double deviation, boolean conversation) {
+        int count = run.size();
+        double[] best = new double[count + 1]; // the score of the best division of the first n sentences
+        int[] previous = new int[count + 1];
+        double[] breaks = new double[count];
+        for (int i = 1; i < count; i++) {
+            Sentence before = run.get(i - 1);
+            Sentence after = run.get(i);
+            // In a conversation, questions and answers stand apart.
+            boolean turn = conversation && before.pause >= MIN_PARAGRAPH_PAUSE
+                    && before.last().endsWith("?") != after.last().endsWith("?");
+            breaks[i] = turn ? TURN_SCORE : breakScore(before, after, mean, deviation);
+        }
+        for (int end = 1; end <= count; end++) {
+            best[end] = Double.NEGATIVE_INFINITY;
+            int words = 0;
+            for (int start = end - 1; start >= 0; start--) {
+                words += run.get(start).words.size();
+                double score = best[start] - lengthCost(words, end - start)
+                        + breaks[start];
+                if (score > best[end]) {
+                    best[end] = score;
+                    previous[end] = start;
+                }
+            }
+        }
+        for (Sentence s : run) s.opensParagraph = false;
+        for (int end = count; end > 0; end = previous[end]) run.get(previous[end]).opensParagraph = true;
+    }
+
+    private static double lengthCost(int words, int sentences) {
+        double ratio = Math.log((double) words / PARAGRAPH_WORDS);
+        return ratio * ratio * (ratio < 0 ? 0.8 : 1.6) + (sentences == 1 && words < 20 ? 0.5 : 0);
+    }
+
+    /** How well a new paragraph fits between two sentences. */
+    private double breakScore(Sentence before, Sentence after, double mean, double deviation) {
+        if (before.quoteGoesOn) return -10;
+        double score = Math.max(-1.5, Math.min(2.5, (logPause(before) - mean) / deviation));
+        String opener = key(after.first());
+        String openers = after.words.size() > 1 ? opener + " " + key(after.words.get(1)) : opener;
+        Set<String> continues = polish ? POLISH_CONTINUES : CONTINUES;
+        if (TURNS.contains(opener) || TURNS.contains(openers)) return score + 1.5;
+        if (continues.contains(opener) || continues.contains(openers)) score -= 1.2;
+        else if ((polish ? POLISH_REFERS_BACK : REFERS_BACK).contains(opener)) score -= 0.4;
+        if (OPENS.contains(opener)) score += 0.6;
+        if (after.words.size() <= 3) score -= 0.8; // an afterthought, like "Dig."
+        if (before.last().endsWith("?")) score -= after.last().endsWith("?") ? 1.5 : 0.5;
+        if (before.quoteEnds) score -= after.quoteGoesOn || after.quoteEnds ? 2 : 0.8; // an answer
+        return score;
+    }
+
+    private static double logPause(Sentence s) {
+        return Math.log(Math.max(0.1, Math.min(MAX_COMPARED_PAUSE * 1.5, s.pause)));
+    }
+
+    private List<Block> blocks(List<Sentence> sentences) {
         List<Block> blocks = new ArrayList<>();
         StringBuilder text = new StringBuilder();
         String speaker = null;
         double start = 0;
-        int length = 0;
-        double pauseBefore = Double.POSITIVE_INFINITY;
-        for (int i = 0; i < sentences.size(); i++) {
-            Sentence s = sentences.get(i);
-            Sentence next = i + 1 < sentences.size() ? sentences.get(i + 1) : null;
-            if (s.opensParagraph || s.speaker != null || length >= LONG_PARAGRAPH_WORDS) {
+        for (Sentence s : sentences) {
+            if (s.opensParagraph || s.speaker != null || s.heading) {
                 add(blocks, speaker, text, start);
                 speaker = s.speaker;
                 start = s.start;
-                length = 0;
-                boolean afterHeading = !blocks.isEmpty() && blocks.get(blocks.size() - 1).kind == Kind.HEADING;
-                if (!afterHeading && isHeading(s, next, pauseBefore, headingPause)) {
+                if (s.heading) {
                     blocks.add(new Block(Kind.HEADING, null, clean(s.text()), s.start));
-                    pauseBefore = s.pause;
                     continue;
                 }
             }
-            boolean introduces = next != null && next.speaker != null && s.speaker == null && s.last().endsWith(".")
-                    && (s.opensParagraph && s.words.size() <= MAX_INTRODUCTION_WORDS
-                    || key(s.last()).equals(key(next.speaker)));
             if (text.length() > 0) text.append(' ');
-            text.append(introduces ? clean(s.text()) + ":" : s.text());
-            length += s.words.size();
-            pauseBefore = s.pause;
+            text.append(s.text());
         }
         add(blocks, speaker, text, start);
         return blocks;
