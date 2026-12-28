@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="caption_intro">Napisy na żywo z dźwięku telefonu. Każda sesja zapisuje się do pliku TXT w folderze Download/Napisy.</string>
+    <string name="caption_language">Język mowy</string>
+    <string name="caption_source">Źródło dźwięku</string>
+    <string name="caption_source_phone">Dźwięk z telefonu (filmy, gry, podcasty)</string>
+    <string name="caption_source_microphone">Mikrofon (rozmowy, dźwięk z głośnika)</string>
+    <string name="caption_start">Włącz napisy</string>
+    <string name="caption_stop">Zatrzymaj i zapisz</string>
+    <string name="caption_last_file">Ostatni zapis</string>
+    <string name="caption_open">Otwórz</string>
+    <string name="caption_share">Udostępnij</string>
+    <string name="caption_translation_mode">Tryb z tłumaczeniem (poprzedni ekran)</string>
+    <string name="caption_requires_android_10">Przechwytywanie dźwięku wymaga Androida 10 lub nowszego.</string>
+    <string name="caption_allow_audio">Bez zgody na nagrywanie dźwięku napisy nie zadziałają.</string>
+    <string name="caption_allow_overlay">Zezwól tej aplikacji na wyświetlanie nad innymi aplikacjami.</string>
+    <string name="caption_allow_capture">Aby przechwycić dźwięk, zaakceptuj systemowe okno i wybierz cały ekran. Obraz nie jest nagrywany.</string>
+    <string name="caption_downloading">Pobieram model: %1$s (%2$d%%)</string>
+    <string name="caption_downloaded">Model gotowy. Naciśnij „Włącz napisy”.</string>
+    <string name="caption_download_failed">Nie udało się pobrać modelu: %1$s</string>
+    <string name="caption_no_app">Brak aplikacji do otwierania plików TXT.</string>
+    <string name="caption_loading">Ładuję model…</string>
+    <string name="caption_listening">Słucham…</string>
+    <string name="caption_saving">Zapisuję…</string>
+    <string name="caption_silence">Nie słychać dźwięku. Jeśli film jest włączony, ta aplikacja blokuje przechwytywanie. Wybierz wtedy źródło „Mikrofon”.</string>
+    <string name="caption_silence_mic">Mikrofon nie odbiera dźwięku. Może używać go inna aplikacja.</string>
+    <string name="caption_saved">Zapisano: %1$s</string>
+    <string name="caption_nothing">Nie rozpoznano mowy, więc plik nie powstał.</string>
+    <string name="caption_error">Błąd napisów: %1$s</string>
+    <string name="caption_audio_busy">nie można rozpocząć nagrywania dźwięku</string>
+    <string name="caption_audio_lost">utracono źródło dźwięku (%1$d)</string>
+    <string name="caption_channel">Napisy na żywo</string>
+    <string name="caption_notification">Napisy na żywo są włączone</string>
+    <string name="caption_expand">Powiększ</string>
+    <string name="caption_collapse">Zmniejsz</string>
+</resources>

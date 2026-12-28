@@ -8,3 +8,7 @@ In my opinion this translate methode gives a better accuracy, and also it has mo
 Check my other SPEECH RECOGNITIION + TRANSLATE PROJECTS https://github.com/botbahlul?tab=repositories
 
 Buy me coffee : https://sociabuzz.com/botbahlul/tribe
+
+## Live captions saved to TXT
+
+The start screen shows live captions of the audio playing on the phone (Android 10+) in a floating window, like Google Live Captions, and saves every session to `Download/Napisy/*.txt`. Apps can block audio capture; for those, use the microphone as the source. The original translation mode is still available from the button at the bottom of the screen.
