@@ -80,6 +80,13 @@
         </RadioGroup>
 
         <CheckBox
+            android:id="@+id/caption_book"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/caption_book" />
+
+        <CheckBox
             android:id="@+id/caption_timestamps"
             android:layout_width="match_parent"
             android:layout_height="48dp"

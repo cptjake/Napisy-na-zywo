@@ -8,6 +8,16 @@
     <string name="caption_format">Plik z zapisem</string>
     <string name="caption_format_docx">Dokument Word (DOCX)</string>
     <string name="caption_format_txt">Zwykły tekst (TXT)</string>
+    <string name="caption_book">Układ jak w książce: interpunkcja, akapity, nagłówki i dialogi</string>
+    <string name="caption_book_unsupported">Układ jak w książce wymaga telefonu z co najmniej 6 GB pamięci</string>
+    <string name="caption_book_title">Układ jak w książce</string>
+    <string name="caption_book_message">Potrzebny jest dokładniejszy model mowy. Pobierze się raz, ok. %1$d MB, i zajmie ok. 670 MB. Najlepiej użyj Wi‑Fi i zostaw aplikację otwartą. Po zamknięciu napisów telefon potrzebuje chwili na ułożenie tekstu.</string>
+    <string name="caption_book_download">Pobierz</string>
+    <string name="caption_book_later">Na razie bez tego</string>
+    <string name="caption_book_name">układ jak w książce</string>
+    <string name="caption_layout">Układam tekst jak w książce: %1$d%%</string>
+    <string name="caption_layout_skip">Pomiń układanie</string>
+    <string name="caption_layout_done">Gotowe.</string>
     <string name="caption_timestamps">Dodawaj czas przed akapitami</string>
     <string name="caption_start">Włącz napisy</string>
     <string name="caption_stop">Zatrzymaj i zapisz</string>

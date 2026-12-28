@@ -3,6 +3,7 @@ package org.vosk.livesubtitle;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -15,6 +16,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -68,17 +70,47 @@ final class TranscriptWriter {
         if (!hasText()) {
             resolver.delete(uri, null, null);
         } else if (asDocument) {
-            String documentName = name.replace(".txt", ".docx");
-            Uri document = create(documentName, TranscriptDocument.MIME_TYPE);
-            try {
-                TranscriptDocument.write(open(document), title, subtitle, body.toString());
-            } catch (IOException e) {
-                resolver.delete(document, null, null);
-                throw e; // the TXT file stays
-            }
-            resolver.delete(uri, null, null);
-            uri = document;
-            name = documentName;
+            replaceWith(name.replace(".txt", ".docx"), TranscriptDocument.MIME_TYPE, stream ->
+                    TranscriptDocument.write(stream, title, subtitle, body.toString()));
+        }
+    }
+
+    /** Swaps the closed file for the same session laid out as a book. */
+    void rewrite(List<BookFormatter.Block> blocks, boolean asDocument, boolean timestamps) throws IOException {
+        String base = name.substring(0, name.lastIndexOf('.')) + "_ksiazka";
+        if (asDocument) {
+            replaceWith(base + ".docx", TranscriptDocument.MIME_TYPE, stream ->
+                    TranscriptDocument.write(stream, title, subtitle, blocks, timestamps));
+        } else {
+            String text = title + "\n" + subtitle + "\n\n"
+                    + BookLayout.plainText(blocks, TranscriptFormatter.FILE_WIDTH, timestamps);
+            replaceWith(base + ".txt", "text/plain", stream ->
+                    stream.write(text.getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    private interface Content {
+        void writeTo(OutputStream stream) throws IOException;
+    }
+
+    /** The old file is only deleted once the new one is complete. */
+    private void replaceWith(String newName, String type, Content content) throws IOException {
+        Uri replacement = create(newName, type);
+        try (OutputStream stream = open(replacement)) {
+            content.writeTo(stream);
+        } catch (IOException e) {
+            resolver.delete(replacement, null, null);
+            throw e;
+        }
+        resolver.delete(uri, null, null);
+        uri = replacement;
+        name = nameOf(replacement, newName);
+    }
+
+    /** MediaStore may have changed the name to keep it unique. */
+    private String nameOf(Uri file, String requested) {
+        try (Cursor cursor = resolver.query(file, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+            return cursor != null && cursor.moveToFirst() ? cursor.getString(0) : requested;
         }
     }
 

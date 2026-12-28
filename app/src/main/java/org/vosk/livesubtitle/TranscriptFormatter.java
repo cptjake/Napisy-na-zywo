@@ -51,7 +51,7 @@ final class TranscriptFormatter {
             }
         }
         if (paragraphWords == 0 && timestamps) {
-            String time = time(start);
+            String time = BookLayout.time(start);
             out.append(time);
             column = time.length();
         }
@@ -83,10 +83,5 @@ final class TranscriptFormatter {
         if (text.isEmpty()) return text;
         int first = text.offsetByCodePoints(0, 1);
         return text.substring(0, first).toUpperCase(Locale.ROOT) + text.substring(first);
-    }
-
-    private static String time(double seconds) {
-        long s = (long) seconds;
-        return String.format(Locale.ROOT, "[%02d:%02d:%02d]", s / 3600, s / 60 % 60, s % 60);
     }
 }

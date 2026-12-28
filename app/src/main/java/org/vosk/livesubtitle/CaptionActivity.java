@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -21,6 +22,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -40,11 +42,13 @@ public class CaptionActivity extends AppCompatActivity {
     private Spinner languages;
     private RadioButton microphone;
     private RadioButton plainText;
+    private CheckBox book;
     private CheckBox timestamps;
     private Button toggle;
     private TextView status;
     private View lastFile;
     private boolean downloading;
+    private boolean showsLayout;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,6 +58,7 @@ public class CaptionActivity extends AppCompatActivity {
         languages = findViewById(R.id.caption_language);
         microphone = findViewById(R.id.caption_source_microphone);
         plainText = findViewById(R.id.caption_format_txt);
+        book = findViewById(R.id.caption_book);
         timestamps = findViewById(R.id.caption_timestamps);
         toggle = findViewById(R.id.caption_toggle);
         status = findViewById(R.id.caption_status);
@@ -66,6 +71,10 @@ public class CaptionActivity extends AppCompatActivity {
         languages.setSelection(prefs.getInt(PREF_LANGUAGE, 0));
         microphone.setChecked(prefs.getBoolean(PREF_MICROPHONE, false));
         plainText.setChecked(!prefs.getBoolean(CaptionService.PREF_DOCUMENT, true));
+        boolean bookSupported = BookModel.isSupported(this);
+        book.setEnabled(bookSupported);
+        book.setChecked(bookSupported && prefs.getBoolean(CaptionService.PREF_BOOK, true));
+        if (!bookSupported) book.setText(R.string.caption_book_unsupported);
         timestamps.setChecked(prefs.getBoolean(CaptionService.PREF_TIMESTAMPS, false));
 
         findViewById(R.id.caption_open).setOnClickListener(v -> openTranscript(Intent.ACTION_VIEW));
@@ -86,6 +95,7 @@ public class CaptionActivity extends AppCompatActivity {
                         .putInt(PREF_LANGUAGE, languages.getSelectedItemPosition())
                         .putBoolean(PREF_MICROPHONE, microphone.isChecked())
                         .putBoolean(CaptionService.PREF_DOCUMENT, !plainText.isChecked())
+                        .putBoolean(CaptionService.PREF_BOOK, book.isChecked())
                         .putBoolean(CaptionService.PREF_TIMESTAMPS, timestamps.isChecked())
                         .apply();
                 continueStart();
@@ -111,7 +121,16 @@ public class CaptionActivity extends AppCompatActivity {
     @RequiresApi(Build.VERSION_CODES.Q)
     private void refresh() {
         boolean running = CaptionService.isRunning();
-        toggle.setText(running ? R.string.caption_stop : R.string.caption_start);
+        int layout = CaptionService.layoutPercent();
+        toggle.setText(layout >= 0 ? R.string.caption_layout_skip
+                : running ? R.string.caption_stop : R.string.caption_start);
+        if (layout >= 0) {
+            status.setText(getString(R.string.caption_layout, layout));
+            showsLayout = true;
+        } else if (showsLayout) {
+            status.setText(R.string.caption_layout_done);
+            showsLayout = false;
+        }
         toggle.setEnabled(!downloading);
         languages.setEnabled(!running && !downloading);
         String name = prefs.getString(CaptionService.PREF_LAST_NAME, null);
@@ -133,7 +152,9 @@ public class CaptionActivity extends AppCompatActivity {
             startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName())), REQUEST_OVERLAY);
         } else if (!language.isReady(this)) {
-            download(language);
+            download(language.label, language.url(), language.directory(getApplicationContext()));
+        } else if (book.isChecked() && !BookModel.isReady(this)) {
+            offerBookModel();
         } else if (microphone.isChecked()) {
             CaptionService.start(this, language, null);
         } else {
@@ -172,23 +193,39 @@ public class CaptionActivity extends AppCompatActivity {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private void download(CaptionLanguage language) {
+    private void offerBookModel() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.caption_book_title)
+                .setMessage(getString(R.string.caption_book_message, BookModel.DOWNLOAD_MEGABYTES))
+                .setPositiveButton(R.string.caption_book_download, (dialog, which) -> download(
+                        getString(R.string.caption_book_name), BookModel.URL, BookModel.directory(this)))
+                .setNegativeButton(R.string.caption_book_later, (dialog, which) -> {
+                    book.setChecked(false);
+                    prefs.edit().putBoolean(CaptionService.PREF_BOOK, false).apply();
+                    continueStart();
+                })
+                .show();
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private void download(String label, String url, File target) {
         downloading = true;
         refresh();
-        status.setText(getString(R.string.caption_downloading, language.label, 0));
-        File target = language.directory(getApplicationContext());
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        status.setText(getString(R.string.caption_downloading, label, 0));
         new Thread(() -> {
             String error = null;
             try {
-                ModelDownloader.download(language.url(), target, percent -> runOnUiThread(
-                        () -> status.setText(getString(R.string.caption_downloading, language.label, percent))));
-            } catch (IOException e) {
+                ModelDownloader.download(url, target, percent -> runOnUiThread(
+                        () -> status.setText(getString(R.string.caption_downloading, label, percent))));
+            } catch (IOException | RuntimeException e) {
                 error = e.toString();
             }
             String failure = error;
             runOnUiThread(() -> {
                 downloading = false;
                 if (isDestroyed()) return;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 refresh();
                 status.setText(failure == null
                         ? getString(R.string.caption_downloaded)
