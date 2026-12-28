@@ -13,6 +13,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.RadioButton;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -38,6 +39,8 @@ public class CaptionActivity extends AppCompatActivity {
     private SharedPreferences prefs;
     private Spinner languages;
     private RadioButton microphone;
+    private RadioButton plainText;
+    private CheckBox timestamps;
     private Button toggle;
     private TextView status;
     private View lastFile;
@@ -50,6 +53,8 @@ public class CaptionActivity extends AppCompatActivity {
         prefs = getSharedPreferences(CaptionService.PREFS, MODE_PRIVATE);
         languages = findViewById(R.id.caption_language);
         microphone = findViewById(R.id.caption_source_microphone);
+        plainText = findViewById(R.id.caption_format_txt);
+        timestamps = findViewById(R.id.caption_timestamps);
         toggle = findViewById(R.id.caption_toggle);
         status = findViewById(R.id.caption_status);
         lastFile = findViewById(R.id.caption_last_file);
@@ -60,6 +65,8 @@ public class CaptionActivity extends AppCompatActivity {
         languages.setAdapter(adapter);
         languages.setSelection(prefs.getInt(PREF_LANGUAGE, 0));
         microphone.setChecked(prefs.getBoolean(PREF_MICROPHONE, false));
+        plainText.setChecked(!prefs.getBoolean(CaptionService.PREF_DOCUMENT, true));
+        timestamps.setChecked(prefs.getBoolean(CaptionService.PREF_TIMESTAMPS, false));
 
         findViewById(R.id.caption_open).setOnClickListener(v -> openTranscript(Intent.ACTION_VIEW));
         findViewById(R.id.caption_share).setOnClickListener(v -> openTranscript(Intent.ACTION_SEND));
@@ -78,6 +85,8 @@ public class CaptionActivity extends AppCompatActivity {
                 prefs.edit()
                         .putInt(PREF_LANGUAGE, languages.getSelectedItemPosition())
                         .putBoolean(PREF_MICROPHONE, microphone.isChecked())
+                        .putBoolean(CaptionService.PREF_DOCUMENT, !plainText.isChecked())
+                        .putBoolean(CaptionService.PREF_TIMESTAMPS, timestamps.isChecked())
                         .apply();
                 continueStart();
             }
@@ -190,11 +199,13 @@ public class CaptionActivity extends AppCompatActivity {
 
     private void openTranscript(String action) {
         Uri uri = Uri.parse(prefs.getString(CaptionService.PREF_LAST_URI, ""));
+        String name = prefs.getString(CaptionService.PREF_LAST_NAME, "");
+        String type = name.endsWith(".docx") ? TranscriptDocument.MIME_TYPE : "text/plain";
         Intent intent = new Intent(action).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if (Intent.ACTION_SEND.equals(action)) {
-            intent.setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri);
+            intent.setType(type).putExtra(Intent.EXTRA_STREAM, uri);
         } else {
-            intent.setDataAndType(uri, "text/plain");
+            intent.setDataAndType(uri, type);
         }
         try {
             startActivity(Intent.createChooser(intent, null));

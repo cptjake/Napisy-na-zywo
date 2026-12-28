@@ -54,6 +54,37 @@
                 android:text="@string/caption_source_microphone" />
         </RadioGroup>
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/caption_format"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checkedButton="@+id/caption_format_docx">
+
+            <RadioButton
+                android:id="@id/caption_format_docx"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/caption_format_docx" />
+
+            <RadioButton
+                android:id="@+id/caption_format_txt"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/caption_format_txt" />
+        </RadioGroup>
+
+        <CheckBox
+            android:id="@+id/caption_timestamps"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="@string/caption_timestamps" />
+
         <Button
             android:id="@+id/caption_toggle"
             android:layout_width="match_parent"

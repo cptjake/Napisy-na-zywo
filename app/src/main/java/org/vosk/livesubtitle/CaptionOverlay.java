@@ -64,13 +64,14 @@ final class CaptionOverlay {
     }
 
     void showPartial(String partial) {
-        show(history + TranscriptFormat.sentence(partial));
+        show(history + " " + partial);
     }
 
-    void addSentence(String sentence) {
-        history.append(TranscriptFormat.sentence(sentence)).append('\n');
+    /** Adds formatted text after everything added before. */
+    void append(String formatted) {
+        history.append(formatted);
         if (history.length() > MAX_HISTORY) history.delete(0, history.length() - MAX_HISTORY);
-        show(history.toString().trim());
+        show(history.toString());
     }
 
     void onConfigurationChanged() {
@@ -84,7 +85,7 @@ final class CaptionOverlay {
     }
 
     private void show(String value) {
-        text.setText(value);
+        text.setText(value.trim());
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 

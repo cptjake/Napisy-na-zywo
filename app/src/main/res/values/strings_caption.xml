@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="caption_intro">Napisy na żywo z dźwięku telefonu. Każda sesja zapisuje się do pliku TXT w folderze Download/Napisy.</string>
+    <string name="caption_intro">Napisy na żywo z dźwięku telefonu. Każda sesja zapisuje się do pliku w folderze Download/Napisy.</string>
     <string name="caption_language">Język mowy</string>
     <string name="caption_source">Źródło dźwięku</string>
     <string name="caption_source_phone">Dźwięk z telefonu (filmy, gry, podcasty)</string>
     <string name="caption_source_microphone">Mikrofon (rozmowy, dźwięk z głośnika)</string>
+    <string name="caption_format">Plik z zapisem</string>
+    <string name="caption_format_docx">Dokument Word (DOCX)</string>
+    <string name="caption_format_txt">Zwykły tekst (TXT)</string>
+    <string name="caption_timestamps">Dodawaj czas przed akapitami</string>
     <string name="caption_start">Włącz napisy</string>
     <string name="caption_stop">Zatrzymaj i zapisz</string>
     <string name="caption_last_file">Ostatni zapis</string>
@@ -18,7 +22,7 @@
     <string name="caption_downloading">Pobieram model: %1$s (%2$d%%)</string>
     <string name="caption_downloaded">Model gotowy. Naciśnij „Włącz napisy”.</string>
     <string name="caption_download_failed">Nie udało się pobrać modelu: %1$s</string>
-    <string name="caption_no_app">Brak aplikacji do otwierania plików TXT.</string>
+    <string name="caption_no_app">Brak aplikacji do otwierania tego pliku.</string>
     <string name="caption_loading">Ładuję model…</string>
     <string name="caption_listening">Słucham…</string>
     <string name="caption_saving">Zapisuję…</string>
