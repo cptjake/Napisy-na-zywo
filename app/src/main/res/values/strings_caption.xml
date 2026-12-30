@@ -8,6 +8,8 @@
     <string name="caption_format">Plik z zapisem</string>
     <string name="caption_format_docx">Dokument Word (DOCX)</string>
     <string name="caption_format_txt">Zwykły tekst (TXT)</string>
+    <string name="caption_tiny">Próba: napisy na żywo z interpunkcją (TinyASR zamiast VOSK)</string>
+    <string name="caption_tiny_name">%1$s, TinyASR, ok. %2$d MB</string>
     <string name="caption_book">Układ jak w książce: interpunkcja, akapity, nagłówki i dialogi</string>
     <string name="caption_book_unsupported">Układ jak w książce wymaga telefonu z co najmniej 6 GB pamięci</string>
     <string name="caption_book_title">Układ jak w książce</string>
@@ -17,7 +19,7 @@
     <string name="caption_book_name">układ jak w książce</string>
     <string name="caption_layout">Układam tekst jak w książce: %1$d%%</string>
     <string name="caption_layout_skip">Pomiń układanie</string>
-    <string name="caption_layout_overlay">Układam tekst jak w książce: %1$d%%\nPoczekaj, na razie jest tylko szkic bez interpunkcji.</string>
+    <string name="caption_layout_overlay">Układam tekst jak w książce: %1$d%%\nPoczekaj, na razie jest tylko szkic.</string>
     <string name="caption_layout_done">Tekst jak w książce gotowy: %1$s</string>
     <string name="caption_layout_no_model">Brakuje modelu mowy do układu jak w książce.</string>
     <string name="caption_layout_skipped">Układanie zostało pominięte.</string>
@@ -27,7 +29,7 @@
     <string name="caption_exit_memory">zabrakło pamięci</string>
     <string name="caption_exit_code">kod %1$d, status %2$d</string>
     <string name="caption_exit_unknown">nieznany powód</string>
-    <string name="caption_draft">To jest szkic bez interpunkcji. %1$s</string>
+    <string name="caption_draft">To jest szkic, a nie gotowy tekst. %1$s</string>
     <string name="caption_lay_out">Ułóż jak w książce</string>
     <string name="caption_timestamps">Dodawaj czas przed akapitami</string>
     <string name="caption_start">Włącz napisy</string>

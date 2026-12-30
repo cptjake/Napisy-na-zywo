@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.zip.GZIPInputStream;
 
 /** Downloads a speech model and unpacks it while it streams. */
 @RequiresApi(Build.VERSION_CODES.N)
@@ -40,7 +41,9 @@ final class ModelDownloader {
             if (status != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + status);
             InputStream input = new CountingStream(connection.getInputStream(),
                     connection.getContentLengthLong(), progress);
-            if (url.endsWith(".zip")) {
+            if (url.endsWith(".gz")) {
+                save(new GZIPInputStream(new BufferedInputStream(input)), partial);
+            } else if (url.endsWith(".zip")) {
                 unpack(new ZipArchiveInputStream(new BufferedInputStream(input)), partial);
             } else {
                 unpack(new TarArchiveInputStream(new BufferedInputStream(new BZip2CompressorInputStream(
@@ -50,6 +53,16 @@ final class ModelDownloader {
         } finally {
             connection.disconnect();
             deleteRecursively(partial);
+        }
+    }
+
+    private static void save(InputStream input, File target) throws IOException {
+        File parent = target.getParentFile();
+        if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Brak miejsca na model");
+        try (OutputStream out = new FileOutputStream(target)) {
+            byte[] buffer = new byte[64 * 1024];
+            int n;
+            while ((n = input.read(buffer)) != -1) out.write(buffer, 0, n);
         }
     }
 

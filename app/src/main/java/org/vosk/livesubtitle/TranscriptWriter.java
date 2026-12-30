@@ -97,17 +97,29 @@ final class TranscriptWriter {
         }
     }
 
-    /** Swaps the closed file for the same session laid out as a book. */
-    void rewrite(List<BookFormatter.Block> blocks, boolean asDocument, boolean timestamps) throws IOException {
-        String base = name.substring(0, name.lastIndexOf('.')).replace(DRAFT, "");
+    /**
+     * Swaps the closed file for the same session laid out as a book.
+     *
+     * @param draft whether an even better version may follow
+     */
+    void rewrite(List<BookFormatter.Block> blocks, boolean asDocument, boolean timestamps, boolean draft)
+            throws IOException {
+        String base = name.substring(0, name.lastIndexOf('.')).replace(DRAFT, "") + (draft ? DRAFT : "");
         if (asDocument) {
             replaceWith(base + ".docx", TranscriptDocument.MIME_TYPE, stream ->
                     TranscriptDocument.write(stream, title, subtitle, blocks, timestamps));
         } else {
             String text = title + "\n" + subtitle + "\n\n"
                     + BookLayout.plainText(blocks, TranscriptFormatter.FILE_WIDTH, timestamps);
-            replaceWith(base + ".txt", "text/plain", stream ->
-                    stream.write(text.getBytes(StandardCharsets.UTF_8)));
+            Content content = stream -> stream.write(text.getBytes(StandardCharsets.UTF_8));
+            if (name.equals(base + ".txt")) {
+                try (OutputStream stream = resolver.openOutputStream(uri, "wt")) {
+                    if (stream == null) throw new IOException("Nie można otworzyć pliku");
+                    content.writeTo(stream);
+                }
+            } else {
+                replaceWith(base + ".txt", "text/plain", content);
+            }
         }
     }
 

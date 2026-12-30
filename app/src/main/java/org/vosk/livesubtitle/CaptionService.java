@@ -31,11 +31,6 @@ import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.vosk.Model;
-import org.vosk.Recognizer;
 import org.vosk.android.StorageService;
 
 import java.io.BufferedOutputStream;
@@ -56,6 +51,7 @@ public class CaptionService extends Service {
     static final String PREF_LAST_URI = "last_uri";
     static final String PREF_LAST_NAME = "last_name";
     static final String PREF_BOOK = "book_layout";
+    static final String PREF_TINY = "tiny_asr";
     static final String PREF_DOCUMENT = "document";
     static final String PREF_TIMESTAMPS = "timestamps";
 
@@ -84,8 +80,6 @@ public class CaptionService extends Service {
     private Thread worker;
     private volatile boolean stopping;
     private volatile boolean skipLayout;
-    private TranscriptFormatter fileFormatter;
-    private TranscriptFormatter overlayFormatter;
 
     static boolean isRunning() {
         return running;
@@ -212,7 +206,7 @@ public class CaptionService extends Service {
             } else {
                 message = getString(R.string.caption_saved, TranscriptWriter.FOLDER + "/" + writer.name());
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | LinkageError e) {
             Log.e(TAG, "Captions failed", e);
             message = getString(R.string.caption_error, e.getMessage());
         }
@@ -223,15 +217,12 @@ public class CaptionService extends Service {
     /** Shows live captions until stopped, and returns the writer with its file closed. */
     private TranscriptWriter capture(CaptionLanguage language, SharedPreferences prefs, boolean book)
             throws IOException {
+        boolean timestamps = prefs.getBoolean(PREF_TIMESTAMPS, false);
+        boolean asDocument = prefs.getBoolean(PREF_DOCUMENT, true);
         AudioRecord record = null;
-        try (Model model = new Model(modelPath(language));
-             Recognizer recognizer = new Recognizer(model, SAMPLE_RATE)) {
+        try (LiveCaptions captions = liveCaptions(language, prefs, timestamps)) {
+            boolean punctuated = captions.punctuatedWords() != null;
             TranscriptWriter writer = new TranscriptWriter(this, language.label, book);
-            recognizer.setWords(true); // word times, for the formatter
-            boolean english = language == CaptionLanguage.ENGLISH;
-            boolean timestamps = prefs.getBoolean(PREF_TIMESTAMPS, false);
-            fileFormatter = new TranscriptFormatter(TranscriptFormatter.FILE_WIDTH, timestamps, english);
-            overlayFormatter = new TranscriptFormatter(TranscriptFormatter.NO_WRAP, false, english);
             try (OutputStream pcm = book
                     ? new BufferedOutputStream(new FileOutputStream(PendingBook.recording(this))) : null) {
                 record = createRecord();
@@ -240,10 +231,14 @@ public class CaptionService extends Service {
                     throw new IOException(getString(R.string.caption_audio_busy));
                 }
                 postStatus(R.string.caption_listening);
-                recognize(record, recognizer, writer, pcm);
+                recognize(record, captions, writer, pcm);
             } finally {
                 try {
-                    writer.close(prefs.getBoolean(PREF_DOCUMENT, true));
+                    writer.close(asDocument && !punctuated);
+                    if (punctuated && writer.hasText()) {
+                        writer.rewrite(new BookFormatter(language == CaptionLanguage.POLISH)
+                                .format(captions.punctuatedWords()), asDocument, timestamps, book);
+                    }
                 } finally {
                     if (writer.hasText()) rememberFile(prefs, writer);
                 }
@@ -252,6 +247,12 @@ public class CaptionService extends Service {
         } finally {
             if (record != null) record.release();
         }
+    }
+
+    private LiveCaptions liveCaptions(CaptionLanguage language, SharedPreferences prefs, boolean timestamps)
+            throws IOException {
+        if (prefs.getBoolean(PREF_TINY, true) && TinyAsr.isSupported()) return new TinyAsr(this, language);
+        return new VoskCaptions(modelPath(language), SAMPLE_RATE, language == CaptionLanguage.ENGLISH, timestamps);
     }
 
     /**
@@ -281,7 +282,7 @@ public class CaptionService extends Service {
             if (words.isEmpty()) return layoutFailed(getString(R.string.caption_layout_no_words));
             TranscriptWriter writer = new TranscriptWriter(this, draft);
             writer.rewrite(new BookFormatter(draft.polish).format(words), prefs.getBoolean(PREF_DOCUMENT, true),
-                    prefs.getBoolean(PREF_TIMESTAMPS, false));
+                    prefs.getBoolean(PREF_TIMESTAMPS, false), false);
             rememberFile(prefs, writer);
             PendingBook.clear(this);
             return getString(R.string.caption_layout_done, TranscriptWriter.FOLDER + "/" + writer.name());
@@ -305,13 +306,28 @@ public class CaptionService extends Service {
                 .apply();
     }
 
-    private void recognize(AudioRecord record, Recognizer recognizer, TranscriptWriter writer, OutputStream pcm)
+    private void recognize(AudioRecord record, LiveCaptions captions, TranscriptWriter writer, OutputStream pcm)
             throws IOException {
+        LiveCaptions.Listener listener = new LiveCaptions.Listener() {
+            @Override
+            public void onText(String forFile, String forOverlay) throws IOException {
+                writer.append(forFile);
+                main.post(() -> {
+                    if (overlay != null) overlay.append(forOverlay);
+                });
+            }
+
+            @Override
+            public void onPartial(String text) {
+                main.post(() -> {
+                    if (overlay != null) overlay.showPartial(text);
+                });
+            }
+        };
         short[] buffer = new short[SAMPLE_RATE / 10];
         long start = SystemClock.elapsedRealtime();
         boolean heardSound = false;
         boolean hintShown = false;
-        String lastPartial = "";
 
         while (!stopping) {
             // Non-blocking, so that stopping never waits for a source that delivers nothing.
@@ -336,44 +352,9 @@ public class CaptionService extends Service {
                 bytes.asShortBuffer().put(buffer, 0, read);
                 pcm.write(bytes.array());
             }
-            if (recognizer.acceptWaveForm(buffer, read)) {
-                addPhrase(recognizer.getResult(), writer);
-                lastPartial = "";
-            } else {
-                String partial = field(recognizer.getPartialResult(), "partial");
-                if (!partial.equals(lastPartial)) {
-                    lastPartial = partial;
-                    main.post(() -> {
-                        if (overlay != null) overlay.showPartial(partial);
-                    });
-                }
-            }
+            captions.accept(buffer, read, listener);
         }
-        addPhrase(recognizer.getFinalResult(), writer);
-        if (writer.hasText()) writer.append(fileFormatter.finish());
-    }
-
-    private void addPhrase(String resultJson, TranscriptWriter writer) throws IOException {
-        StringBuilder forFile = new StringBuilder();
-        StringBuilder forOverlay = new StringBuilder();
-        try {
-            JSONArray words = new JSONObject(resultJson).optJSONArray("result");
-            if (words == null) return; // nothing was said
-            for (int i = 0; i < words.length(); i++) {
-                JSONObject word = words.getJSONObject(i);
-                String text = word.getString("word");
-                double start = word.getDouble("start");
-                double end = word.getDouble("end");
-                forFile.append(fileFormatter.add(text, start, end));
-                forOverlay.append(overlayFormatter.add(text, start, end));
-            }
-        } catch (JSONException e) {
-            throw new IOException(e);
-        }
-        writer.append(forFile.toString());
-        main.post(() -> {
-            if (overlay != null) overlay.append(forOverlay.toString());
-        });
+        captions.finish(listener);
     }
 
     private String modelPath(CaptionLanguage language) throws IOException {
@@ -407,14 +388,6 @@ public class CaptionService extends Service {
     private static boolean hasSound(short[] samples, int count) {
         for (int i = 0; i < count; i++) if (samples[i] != 0) return true;
         return false;
-    }
-
-    private static String field(String json, String name) {
-        try {
-            return new JSONObject(json).optString(name).trim();
-        } catch (JSONException e) {
-            return "";
-        }
     }
 
     private void postStatus(int message) {

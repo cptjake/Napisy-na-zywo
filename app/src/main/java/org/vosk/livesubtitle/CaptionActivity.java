@@ -42,6 +42,7 @@ public class CaptionActivity extends AppCompatActivity {
     private Spinner languages;
     private RadioButton microphone;
     private RadioButton plainText;
+    private CheckBox tiny;
     private CheckBox book;
     private CheckBox timestamps;
     private Button toggle;
@@ -60,6 +61,7 @@ public class CaptionActivity extends AppCompatActivity {
         languages = findViewById(R.id.caption_language);
         microphone = findViewById(R.id.caption_source_microphone);
         plainText = findViewById(R.id.caption_format_txt);
+        tiny = findViewById(R.id.caption_tiny);
         book = findViewById(R.id.caption_book);
         timestamps = findViewById(R.id.caption_timestamps);
         toggle = findViewById(R.id.caption_toggle);
@@ -75,6 +77,8 @@ public class CaptionActivity extends AppCompatActivity {
         languages.setSelection(prefs.getInt(PREF_LANGUAGE, 0));
         microphone.setChecked(prefs.getBoolean(PREF_MICROPHONE, false));
         plainText.setChecked(!prefs.getBoolean(CaptionService.PREF_DOCUMENT, true));
+        tiny.setEnabled(TinyAsr.isSupported());
+        tiny.setChecked(TinyAsr.isSupported() && prefs.getBoolean(CaptionService.PREF_TINY, true));
         boolean bookSupported = BookModel.isSupported(this);
         book.setEnabled(bookSupported);
         book.setChecked(bookSupported && prefs.getBoolean(CaptionService.PREF_BOOK, true));
@@ -100,6 +104,7 @@ public class CaptionActivity extends AppCompatActivity {
                         .putInt(PREF_LANGUAGE, languages.getSelectedItemPosition())
                         .putBoolean(PREF_MICROPHONE, microphone.isChecked())
                         .putBoolean(CaptionService.PREF_DOCUMENT, !plainText.isChecked())
+                        .putBoolean(CaptionService.PREF_TINY, tiny.isChecked())
                         .putBoolean(CaptionService.PREF_BOOK, book.isChecked())
                         .putBoolean(CaptionService.PREF_TIMESTAMPS, timestamps.isChecked())
                         .apply();
@@ -161,7 +166,10 @@ public class CaptionActivity extends AppCompatActivity {
             Toast.makeText(this, R.string.caption_allow_overlay, Toast.LENGTH_LONG).show();
             startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName())), REQUEST_OVERLAY);
-        } else if (!language.isReady(this)) {
+        } else if (tiny.isChecked() && !TinyAsr.model(this, language).exists()) {
+            download(getString(R.string.caption_tiny_name, language.label, TinyAsr.DOWNLOAD_MEGABYTES),
+                    TinyAsr.url(language), TinyAsr.model(getApplicationContext(), language));
+        } else if (!tiny.isChecked() && !language.isReady(this)) {
             download(language.label, language.url(), language.directory(getApplicationContext()));
         } else if (book.isChecked() && !BookModel.isReady(this)) {
             offerBookModel(this::startCapture);
