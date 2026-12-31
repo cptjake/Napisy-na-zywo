@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/caption_intro"
+            android:textSize="16sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:labelFor="@+id/caption_language"
+            android:text="@string/caption_language"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@id/caption_language"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/caption_source"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checkedButton="@+id/caption_source_phone">
+
+            <RadioButton
+                android:id="@id/caption_source_phone"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/caption_source_phone" />
+
+            <RadioButton
+                android:id="@+id/caption_source_microphone"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/caption_source_microphone" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/caption_format"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checkedButton="@+id/caption_format_docx">
+
+            <RadioButton
+                android:id="@id/caption_format_docx"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/caption_format_docx" />
+
+            <RadioButton
+                android:id="@+id/caption_format_txt"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/caption_format_txt" />
+        </RadioGroup>
+
+        <CheckBox
+            android:id="@+id/caption_tiny"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/caption_tiny" />
+
+        <CheckBox
+            android:id="@+id/caption_book"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/caption_book" />
+
+        <CheckBox
+            android:id="@+id/caption_timestamps"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="@string/caption_timestamps" />
+
+        <Button
+            android:id="@+id/caption_toggle"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:layout_marginTop="16dp"
+            android:text="@string/caption_start" />
+
+        <TextView
+            android:id="@+id/caption_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:accessibilityLiveRegion="polite" />
+
+        <LinearLayout
+            android:id="@+id/caption_last_file"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/caption_last_file"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/caption_last_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:id="@+id/caption_draft_note"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textIsSelectable="true"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/caption_lay_out"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/caption_lay_out"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <Button
+                    android:id="@+id/caption_open"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/caption_open" />
+
+                <Button
+                    android:id="@+id/caption_share"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/caption_share" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/caption_translation_mode"
+            style="@style/Widget.AppCompat.Button.Borderless"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/caption_translation_mode" />
+    </LinearLayout>
+</ScrollView>
