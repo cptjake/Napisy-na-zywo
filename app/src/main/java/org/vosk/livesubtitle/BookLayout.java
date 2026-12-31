@@ -11,12 +11,15 @@ final class BookLayout {
 
     static String plainText(List<BookFormatter.Block> blocks, int width, boolean timestamps) {
         StringBuilder out = new StringBuilder();
-        for (BookFormatter.Block block : blocks) {
+        for (int i = 0; i < blocks.size(); i++) {
+            BookFormatter.Block block = blocks.get(i);
+            boolean item = block.kind == BookFormatter.Kind.ITEM;
             boolean dialogue = block.kind == BookFormatter.Kind.DIALOGUE;
             String text = (timestamps ? time(block.start) + " " : "")
-                    + (dialogue ? block.speaker + ": " : "") + block.text;
-            wrap(out, text, width, dialogue ? INDENT : "");
-            out.append("\n\n");
+                    + (item ? "• " : "") + (dialogue ? block.speaker + ": " : "") + block.text;
+            wrap(out, text, width, dialogue || item ? INDENT : "");
+            BookFormatter.Kind next = i + 1 < blocks.size() ? blocks.get(i + 1).kind : null;
+            out.append(item && next == BookFormatter.Kind.ITEM ? "\n" : "\n\n");
         }
         return out.toString().trim() + "\n";
     }

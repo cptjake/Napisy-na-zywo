@@ -46,7 +46,7 @@
     <string name="caption_downloaded">Model gotowy. Naciśnij „Włącz napisy”.</string>
     <string name="caption_download_failed">Nie udało się pobrać modelu: %1$s</string>
     <string name="caption_no_app">Brak aplikacji do otwierania tego pliku.</string>
-    <string name="caption_loading">Ładuję model…</string>
+    <string name="caption_loading">Nagrywam, ładuję model…</string>
     <string name="caption_listening">Słucham…</string>
     <string name="caption_saving">Zapisuję…</string>
     <string name="caption_silence">Nie słychać dźwięku. Jeśli film jest włączony, ta aplikacja blokuje przechwytywanie. Wybierz wtedy źródło „Mikrofon”.</string>

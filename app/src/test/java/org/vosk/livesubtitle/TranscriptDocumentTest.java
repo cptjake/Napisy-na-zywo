@@ -8,12 +8,26 @@ import org.w3c.dom.NodeList;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.util.Collections;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
 public class TranscriptDocumentTest {
+    @Test
+    public void timingsAreKeptWithTheFile() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        List<BookFormatter.Word> words = Collections.singletonList(new BookFormatter.Word("B&C.", 1, 0.5));
+        TranscriptDocument.write(out, "Tytuł", "Język", new BookFormatter(true).format(words), false, words);
+        ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(out.toByteArray()));
+        ZipEntry entry;
+        do entry = zip.getNextEntry(); while (!entry.getName().equals("customXml/item1.xml"));
+        Document xml = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(zip);
+        assertEquals("B&C.\t1.00\t0.50\n", xml.getDocumentElement().getTextContent());
+    }
+
     @Test
     public void paragraphsAreUnwrappedAndEscaped() throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();

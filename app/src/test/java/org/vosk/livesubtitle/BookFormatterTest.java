@@ -23,6 +23,8 @@ public class BookFormatterTest {
         StringBuilder out = new StringBuilder();
         for (BookFormatter.Block block : new BookFormatter(polish).format(words)) {
             if (block.kind == BookFormatter.Kind.HEADING) out.append("# ");
+            if (block.kind == BookFormatter.Kind.SUBHEADING) out.append("## ");
+            if (block.kind == BookFormatter.Kind.ITEM) out.append("- ");
             if (block.speaker != null) out.append(block.speaker).append(": ");
             out.append(block.text).append('\n');
         }
@@ -48,9 +50,35 @@ public class BookFormatterTest {
                 format(false, "Then I asked, where are you going? 0.3 Is it far? 0.9 She replied, not really. 0.3 "
                         + "We walked. 0.9 I believed her."));
         assertEquals("He said, “I quit.” And he left.\n", format(false, "He said, I quit. 0.3 And he left."));
-        for (String text : new String[]{"As I said, it is late.", "She asked if we knew.", "He said, however, that it was."}) {
+        for (String text : new String[]{"As I said, it is late.", "She asked if we knew.", "The plan, the author explained, is simple.", "He said, however, that it was."}) {
             assertEquals(text + "\n", format(false, text));
         }
+    }
+
+    @Test
+    public void linesAfterAListTitleBecomeAList() {
+        assertEquals("We should talk to the neighbours.\n## Questions to ask about the garden:\n- “Who planted it?”\n"
+                        + "- “I bet it took years.”\n- “Did you water it, or was it the rain?”\n- “Go on.”\n"
+                        + "Those answers told us a lot about the village and its people.\n",
+                format(false, "We should talk to the neighbours. 0.8 Questions to ask about the garden. 0.8 "
+                        + "Who planted it? 0.8 I bet it took years. 0.8 Did you water it? 0.7 Or was it the rain? 0.8 "
+                        + "Go on. 0.8 Those answers told us a lot about the village and its people."));
+        assertEquals("## Pytania o ogród:\n- „Kto go posadził?”\n- „Czy ktoś go podlewał?”\nTo wystarczy na początek.\n",
+                format(true, "Pytania o ogród: 0.8 Kto go posadził? 0.8 Czy ktoś go podlewał? 0.8 To wystarczy na początek."));
+        assertEquals("## Questions for the seller:\n- “Why are you moving?”\n- “How old is the roof?”\nBecause sellers forget. Do you want that?\n",
+                format(false, "Questions for the seller. 0.8 Why are you moving? 0.8 How old is the roof? 0.8 Because sellers forget. 0.8 Do you want that?"));
+        assertEquals("## Steps to a good loaf:\n- Mix the flour and the water.\n- Bake it.\nThe crust should sing.\n",
+                format(false, "Steps to a good loaf. 0.8 Mix the flour and the water. 0.8 Bake it. 0.8 The crust should sing."));
+        for (String text : new String[]{"Questions about the garden were rare. Who cares?", "The reasons for that are clear. We left. They stayed."}) {
+            assertEquals(text + "\n", format(false, text));
+        }
+    }
+
+    @Test
+    public void rulesOfThumbStandApart() {
+        assertEquals("It rained.\nRule of thumb: Plants need water.\n# Keep watering daily\nThe soil dries out much faster than you think.\n",
+                format(false, "It rained. 0.8 Rule of thumb plants need water. 0.8 Keep watering daily. 0.8 "
+                        + "The soil dries out much faster than you think."));
     }
 
     @Test

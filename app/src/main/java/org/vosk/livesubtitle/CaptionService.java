@@ -33,12 +33,8 @@ import androidx.core.content.ContextCompat;
 
 import org.vosk.android.StorageService;
 
-import java.io.BufferedOutputStream;
-import java.io.FileOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.List;
 
 /**
@@ -65,6 +61,9 @@ public class CaptionService extends Service {
     private static final int RESULT_NOTIFICATION_ID = 2;
     private static final int SAMPLE_RATE = 16000;
     private static final long SILENCE_HINT_MILLIS = 10000;
+    /** How far live captions may fall behind before they skip ahead; the second pass hears everything. */
+    private static final int MAX_LAG_SECONDS = 15;
+    private static final int MAX_LAG_SECONDS_WITHOUT_BOOK = 600;
 
     // Touched on the main thread only.
     private static boolean running;
@@ -79,6 +78,7 @@ public class CaptionService extends Service {
     private MediaProjection projection;
     private Thread worker;
     private volatile boolean stopping;
+    private volatile AudioFeed audioFeed;
     private volatile boolean skipLayout;
 
     static boolean isRunning() {
@@ -187,6 +187,8 @@ public class CaptionService extends Service {
 
     private void requestStop() {
         stopping = true;
+        AudioFeed feed = audioFeed;
+        if (feed != null) feed.stop();
         if (overlay != null) overlay.showStatus(getString(R.string.caption_saving));
     }
 
@@ -219,34 +221,48 @@ public class CaptionService extends Service {
             throws IOException {
         boolean timestamps = prefs.getBoolean(PREF_TIMESTAMPS, false);
         boolean asDocument = prefs.getBoolean(PREF_DOCUMENT, true);
-        AudioRecord record = null;
-        try (LiveCaptions captions = liveCaptions(language, prefs, timestamps)) {
+        // Recording starts before the recognizer is loaded, so that the first words are not lost.
+        try (AudioFeed audio = new AudioFeed(startRecord(), book ? PendingBook.recording(this) : null,
+                book && BookModel.isReady(this) ? MAX_LAG_SECONDS : MAX_LAG_SECONDS_WITHOUT_BOOK,
+                getString(R.string.caption_audio_lost));
+             Closeable ignored = follow(audio);
+             LiveCaptions captions = liveCaptions(language, prefs, timestamps)) {
             boolean punctuated = captions.punctuatedWords() != null;
             TranscriptWriter writer = new TranscriptWriter(this, language.label, book);
-            try (OutputStream pcm = book
-                    ? new BufferedOutputStream(new FileOutputStream(PendingBook.recording(this))) : null) {
-                record = createRecord();
-                record.startRecording();
-                if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                    throw new IOException(getString(R.string.caption_audio_busy));
-                }
+            try {
                 postStatus(R.string.caption_listening);
-                recognize(record, captions, writer, pcm);
+                recognize(audio, captions, writer);
             } finally {
                 try {
                     writer.close(asDocument && !punctuated);
                     if (punctuated && writer.hasText()) {
-                        writer.rewrite(new BookFormatter(language == CaptionLanguage.POLISH)
-                                .format(captions.punctuatedWords()), asDocument, timestamps, book);
+                        writer.rewrite(captions.punctuatedWords(), language == CaptionLanguage.POLISH, asDocument, timestamps, book);
                     }
                 } finally {
                     if (writer.hasText()) rememberFile(prefs, writer);
                 }
             }
             return writer;
-        } finally {
-            if (record != null) record.release();
         }
+    }
+
+    /** Lets {@link #requestStop} end the recording at once, even while the recognizer is loading. */
+    private Closeable follow(AudioFeed audio) {
+        audioFeed = audio;
+        if (stopping) audio.stop();
+        return () -> audioFeed = null;
+    }
+
+    private AudioRecord startRecord() throws IOException {
+        AudioRecord record = createRecord();
+        try {
+            record.startRecording();
+            if (record.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) return record;
+        } catch (IllegalStateException e) {
+            Log.e(TAG, "Cannot record", e);
+        }
+        record.release();
+        throw new IOException(getString(R.string.caption_audio_busy));
     }
 
     private LiveCaptions liveCaptions(CaptionLanguage language, SharedPreferences prefs, boolean timestamps)
@@ -281,7 +297,7 @@ public class CaptionService extends Service {
             if (words == null) return layoutFailed(getString(R.string.caption_layout_skipped));
             if (words.isEmpty()) return layoutFailed(getString(R.string.caption_layout_no_words));
             TranscriptWriter writer = new TranscriptWriter(this, draft);
-            writer.rewrite(new BookFormatter(draft.polish).format(words), prefs.getBoolean(PREF_DOCUMENT, true),
+            writer.rewrite(words, draft.polish, prefs.getBoolean(PREF_DOCUMENT, true),
                     prefs.getBoolean(PREF_TIMESTAMPS, false), false);
             rememberFile(prefs, writer);
             PendingBook.clear(this);
@@ -306,7 +322,7 @@ public class CaptionService extends Service {
                 .apply();
     }
 
-    private void recognize(AudioRecord record, LiveCaptions captions, TranscriptWriter writer, OutputStream pcm)
+    private void recognize(AudioFeed audio, LiveCaptions captions, TranscriptWriter writer)
             throws IOException {
         LiveCaptions.Listener listener = new LiveCaptions.Listener() {
             @Override
@@ -324,18 +340,17 @@ public class CaptionService extends Service {
                 });
             }
         };
-        short[] buffer = new short[SAMPLE_RATE / 10];
         long start = SystemClock.elapsedRealtime();
         boolean heardSound = false;
         boolean hintShown = false;
 
-        while (!stopping) {
-            // Non-blocking, so that stopping never waits for a source that delivers nothing.
-            int read = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
-            if (read < 0) throw new IOException(getString(R.string.caption_audio_lost, read));
+        while (true) {
+            if (stopping) audio.stop(); // what was heard until now still gets recognized
+            short[] samples = audio.next();
+            if (samples == null) break;
             long now = SystemClock.elapsedRealtime() - start;
             if (!heardSound) {
-                heardSound = hasSound(buffer, read);
+                heardSound = hasSound(samples);
                 if (heardSound && hintShown) {
                     postStatus(R.string.caption_listening);
                 } else if (!heardSound && !hintShown && now > SILENCE_HINT_MILLIS) {
@@ -343,16 +358,7 @@ public class CaptionService extends Service {
                     postStatus(projection != null ? R.string.caption_silence : R.string.caption_silence_mic);
                 }
             }
-            if (read == 0) {
-                SystemClock.sleep(20);
-                continue;
-            }
-            if (pcm != null) {
-                ByteBuffer bytes = ByteBuffer.allocate(read * 2).order(ByteOrder.LITTLE_ENDIAN);
-                bytes.asShortBuffer().put(buffer, 0, read);
-                pcm.write(bytes.array());
-            }
-            captions.accept(buffer, read, listener);
+            if (samples.length > 0) captions.accept(samples, samples.length, listener);
         }
         captions.finish(listener);
     }
@@ -372,7 +378,7 @@ public class CaptionService extends Service {
                 .build();
         AudioRecord.Builder builder = new AudioRecord.Builder()
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(SAMPLE_RATE * 2 * 4); // 4 s, to ride out slow recognition
+                .setBufferSizeInBytes(SAMPLE_RATE * 2 * 4); // 4 s
         if (projection != null) {
             builder.setAudioPlaybackCaptureConfig(new AudioPlaybackCaptureConfiguration.Builder(projection)
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -385,8 +391,8 @@ public class CaptionService extends Service {
         return builder.build();
     }
 
-    private static boolean hasSound(short[] samples, int count) {
-        for (int i = 0; i < count; i++) if (samples[i] != 0) return true;
+    private static boolean hasSound(short[] samples) {
+        for (short sample : samples) if (sample != 0) return true;
         return false;
     }
 

@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -26,6 +27,8 @@ final class TranscriptDocument {
 
     private static final String SERIF = "Georgia";
     private static final String SANS = "Arial";
+    /** Printed in italics. */
+    private static final String RULE = "Rule of thumb:";
     private static final String BODY_SPACING = "<w:spacing w:after=\"240\" w:line=\"300\" w:lineRule=\"auto\"/>";
 
     private TranscriptDocument() {}
@@ -36,17 +39,19 @@ final class TranscriptDocument {
         for (String text : body.trim().split("\n\n")) {
             blocks.add(new BookFormatter.Block(BookFormatter.Kind.PARAGRAPH, null, text.replace('\n', ' '), 0));
         }
-        write(output, title, subtitle, blocks, false);
+        write(output, title, subtitle, blocks, false, null);
     }
 
+    /** @param words what the blocks were made from; kept with the file, unseen, to tell why a layout went wrong */
     static void write(OutputStream output, String title, String subtitle, List<BookFormatter.Block> blocks,
-                      boolean timestamps) throws IOException {
+                      boolean timestamps, List<BookFormatter.Word> words) throws IOException {
         StringBuilder xml = new StringBuilder(HEADER)
                 .append("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>");
         String gray = "<w:color w:val=\"808080\"/>";
         paragraph(xml, "<w:spacing w:after=\"0\"/>", run(title, SANS, 18, gray));
         paragraph(xml, "<w:spacing w:after=\"480\"/>", run(subtitle, SANS, 18, gray));
-        for (BookFormatter.Block block : blocks) {
+        for (int i = 0; i < blocks.size(); i++) {
+            BookFormatter.Block block = blocks.get(i);
             String time = timestamps ? run(BookLayout.time(block.start) + " ", SANS, 16, gray) : "";
             String text = BookLayout.withoutOrphans(block.text);
             switch (block.kind) {
@@ -54,13 +59,26 @@ final class TranscriptDocument {
                     paragraph(xml, "<w:keepNext/><w:spacing w:before=\"480\" w:after=\"240\"/>",
                             time + run(text, SANS, 40, "<w:b/>"));
                     break;
+                case SUBHEADING:
+                    paragraph(xml, "<w:keepNext/><w:spacing w:before=\"120\" w:after=\"200\"/>",
+                            time + run(text, SERIF, 24, "<w:b/>"));
+                    break;
+                case ITEM:
+                    boolean last = i + 1 == blocks.size() || blocks.get(i + 1).kind != BookFormatter.Kind.ITEM;
+                    paragraph(xml, "<w:tabs><w:tab w:val=\"left\" w:pos=\"850\"/></w:tabs><w:spacing w:after=\""
+                                    + (last ? 240 : 60) + "\" w:line=\"300\" w:lineRule=\"auto\"/><w:ind w:left=\"850\" w:hanging=\"500\"/>",
+                            run("•", SERIF, 24, "") + "<w:r><w:tab/></w:r>" + time + run(text, SERIF, 24, ""));
+                    break;
                 case DIALOGUE:
                     paragraph(xml, BODY_SPACING + "<w:ind w:left=\"1134\" w:hanging=\"425\"/>",
                             time + run(block.speaker + ": ", "Courier New", 22, "<w:b/>") + run(text, SERIF, 24, ""));
                     break;
                 default:
+                    boolean rule = text.startsWith(RULE);
                     // An introduction such as "She said:" stays on the page of what it introduces.
-                    paragraph(xml, (text.endsWith(":") ? "<w:keepNext/>" : "") + BODY_SPACING + "<w:jc w:val=\"both\"/>", time + run(text, SERIF, 24, ""));
+                    paragraph(xml, (text.endsWith(":") ? "<w:keepNext/>" : "") + BODY_SPACING + "<w:jc w:val=\"both\"/>",
+                            time + (rule ? run(RULE, SERIF, 24, "<w:i/>") : "")
+                                    + run(rule ? text.substring(RULE.length()) : text, SERIF, 24, ""));
             }
         }
         xml.append("<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/>")
@@ -70,7 +88,27 @@ final class TranscriptDocument {
             entry(zip, "[Content_Types].xml", CONTENT_TYPES);
             entry(zip, "_rels/.rels", RELATIONSHIPS);
             entry(zip, "word/document.xml", xml.toString());
+            if (words != null) {
+                entry(zip, "word/_rels/document.xml.rels", HEADER
+                        + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                        + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml\" Target=\"../customXml/item1.xml\"/>"
+                        + "</Relationships>");
+                entry(zip, "customXml/item1.xml", timings(words));
+            }
         }
+    }
+
+    /** Each word with its start and the pause after it, in seconds. */
+    private static String timings(List<BookFormatter.Word> words) {
+        StringBuilder xml = new StringBuilder(HEADER).append("<timings xmlns=\"urn:napisy-na-zywo\">");
+        for (BookFormatter.Word word : words) {
+            xml.append(String.format(Locale.ROOT, "%s\t%.2f\t%.2f\n", escape(word.text), word.start, word.pause));
+        }
+        return xml.append("</timings>").toString();
+    }
+
+    private static String escape(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private static void paragraph(StringBuilder xml, String properties, String runs) {
@@ -81,7 +119,7 @@ final class TranscriptDocument {
     private static String run(String text, String font, int halfPoints, String style) {
         return "<w:r><w:rPr><w:rFonts w:ascii=\"" + font + "\" w:hAnsi=\"" + font + "\" w:cs=\"" + font + "\"/>"
                 + style + "<w:sz w:val=\"" + halfPoints + "\"/></w:rPr><w:t xml:space=\"preserve\">"
-                + text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</w:t></w:r>";
+                + escape(text) + "</w:t></w:r>";
     }
 
     private static void entry(ZipOutputStream zip, String name, String content) throws IOException {

@@ -16,7 +16,7 @@ import java.util.Set;
  * leaves a plain paragraph: a missing ornament is better than an invented speaker.
  */
 final class BookFormatter {
-    enum Kind { HEADING, PARAGRAPH, DIALOGUE }
+    enum Kind { HEADING, SUBHEADING, ITEM, PARAGRAPH, DIALOGUE }
 
     static final class Block {
         final Kind kind;
@@ -58,11 +58,22 @@ final class BookFormatter {
         /** Set when this sentence opens a turn in a dialogue. */
         String speaker;
         boolean heading;
+        /** Names a list, as in "Reasons to stay:". */
+        boolean listTitle;
+        /** A line of a list. */
+        boolean item;
+        /** "Rule of thumb: ...", which is a paragraph of its own. */
+        boolean rule;
         /** Ends with a colon, before somebody's turn. */
         boolean introduces;
         /** Ends with a closing quotation mark, or continues a quotation. */
         boolean quoteEnds;
         boolean quoteGoesOn;
+
+        /** Whether it has a place of its own, outside the paragraphs. */
+        boolean standsApart() {
+            return heading || listTitle || item;
+        }
 
         String first() {
             return words.get(0);
@@ -91,6 +102,15 @@ final class BookFormatter {
     private static final double TURN_SCORE = 20;
     private static final double MIN_LEAD_IN = 0.3;
     private static final int MAX_HEADING_WORDS = 7;
+    private static final int MAX_LIST_TITLE_WORDS = 10;
+    private static final int MAX_ITEM_WORDS = 24;
+    private static final int MAX_STATED_ITEM_WORDS = 12;
+    private static final int MAX_FRAGMENT_WORDS = 5;
+    private static final int MAX_POLISH_FRAGMENT_WORDS = 4;
+    /** A comma this long, compared with the usual pause between the lines of a list, starts a new line. */
+    private static final double ITEM_COMMA_RATIO = 0.8;
+    /** A pause this short, compared with the same, does not. */
+    private static final double ITEM_JOIN_RATIO = 0.6;
     private static final int MAX_INTRODUCTION_WORDS = 14;
 
     /** Speaker labels that are read aloud in scripts, interviews and books. */
@@ -122,18 +142,45 @@ final class BookFormatter {
     private static final Set<String> REFERS_BACK = set("he", "she", "it", "they", "we", "you", "his", "her", "its",
             "their", "there", "such");
     private static final Set<String> POLISH_REFERS_BACK = set("on", "ona", "ono", "oni", "one", "jego", "jej", "ich", "tam", "nie");
-    private static final Set<String> OPENS = set("so", "unfortunately", "however", "finally", "now", "when", "once",
+    private static final Set<String> OPENS = set("unfortunately", "however", "finally", "now", "when", "once",
             "let’s", "imagine", "consider", "suppose", "kiedy", "gdy", "więc", "niestety", "wreszcie");
     /** Announce a new subject. */
     private static final Set<String> TURNS = set("a teraz", "teraz", "na koniec", "and now", "now let’s", "next up");
     private static final Set<String> SAYING = set("said", "says", "asked", "asks", "replied", "replies", "answered",
-            "answers", "told", "shouted", "whispered", "added", "yelled", "cried", "explained", "wondered", "thought");
+            "answers", "responded", "responds", "exclaimed", "insisted", "admitted", "told", "shouted", "whispered", "added", "yelled", "cried", "explained", "wondered", "thought");
     private static final Set<String> POLISH_SAYING = set("powiedział", "powiedziała", "zapytał", "zapytała", "spytał",
             "spytała", "odpowiedział", "odpowiedziała", "odparł", "odparła", "krzyknął", "krzyknęła", "szepnął",
             "szepnęła", "dodał", "dodała", "pyta", "mówi", "odpowiada", "pytam", "mówię");
     private static final Set<String> SUBJECTS = set("and", "i", "he", "she", "we", "they", "you", "who", "someone", "somebody",
             "everyone", "people", "mother", "father", "mom", "dad", "man", "woman", "boss", "doctor");
     private static final Set<String> OBJECTS = set("me", "him", "her", "us", "them", "you", "myself", "himself", "herself");
+    private static final Set<String> CLAUSE_OPENERS = set("when", "after", "as", "if", "once", "while", "then", "later",
+            "finally", "before");
+    private static final Set<String> DETERMINERS = set("the", "a", "an", "my", "your", "his", "her", "our", "their", "one");
+    /** What the lines of a list may be called. */
+    private static final Set<String> LISTED = set("questions", "symptoms", "signs", "examples", "reasons", "ways", "steps",
+            "rules", "tips", "benefits", "mistakes", "types", "kinds", "phrases", "pytania", "objawy", "oznaki", "przykłady",
+            "powody", "sposoby", "kroki", "zasady", "wskazówki", "korzyści", "błędy", "rodzaje", "zwroty");
+    /** Lists of these tell the reader what to do. */
+    private static final Set<String> INSTRUCTIONS = set("ways", "steps", "rules", "tips");
+    /** In Polish these need no preposition: "Objawy przemęczenia". */
+    private static final Set<String> LISTED_WITH_GENITIVE = set("objawy", "oznaki", "przykłady", "rodzaje", "zasady", "korzyści");
+    private static final Set<String> MODALS = set("should", "can", "could", "must", "might", "may");
+    private static final Set<String> PAST = set("had", "was", "were", "did", "could", "would", "made", "got", "went", "lost",
+            "came", "took", "knew", "thought", "said", "told", "felt", "found");
+    private static final Set<String> AFTER_LISTED = set("to", "of", "for", "about", "that", "you", "do", "na", "o", "dla",
+            "które", "przed", "przy", "po");
+    /** With one of these, a few words are a sentence and not a title. */
+    private static final Set<String> FINITE_VERBS = set("is", "are", "was", "were", "am", "has", "have", "had", "will", "can",
+            "could", "should", "would", "must", "may", "might", "did", "does", "came", "went", "got", "took", "made", "said",
+            "helps", "help", "matter", "jest", "są", "był", "była", "było", "były", "ma", "mają", "miał", "miała", "może",
+            "będzie", "trzeba");
+    /** Openers of remarks, which are as short as titles. */
+    private static final Set<String> NOT_TITLES = set("i", "you", "he", "she", "it", "we", "they", "that", "this", "these",
+            "those", "there", "here", "and", "but", "or", "so", "yes", "no", "not", "yeah", "ok", "okay", "well", "oh", "then",
+            "now", "just", "maybe", "never", "always", "go", "thank", "thanks", "to", "ja", "ty", "on", "ona", "a", "ale", "i",
+            "nie", "tak", "więc", "potem");
+    private static final Set<String> POINTS_BACK = set("this", "these", "those", "to", "te", "ta", "ten");
     /** Words of somebody speaking rather than telling a story. */
     private static final Set<String> SPOKEN = set("you", "your", "you’re", "we", "we’re", "our", "let’s", "i’m", "i’ll",
             "i’d", "please");
@@ -160,7 +207,10 @@ final class BookFormatter {
             opens = s.pause >= paragraphPause;
         }
         markSpeakers(sentences, namesIn(words), paragraphPause);
-        markHeadings(sentences, headingPause(sentences, paragraphPause));
+        joinRules(sentences);
+        markLists(sentences);
+        markHeadings(sentences, paragraphPause);
+        setOffRules(sentences);
         markIntroductions(sentences);
         quoteReportedSpeech(sentences, !Double.isInfinite(paragraphPause));
         groupIntoParagraphs(sentences);
@@ -364,7 +414,8 @@ final class BookFormatter {
         return pauses.get(pauses.size() / 2) * HEADING_PAUSE_RATIO;
     }
 
-    private static void markHeadings(List<Sentence> sentences, double headingPause) {
+    private static void markHeadings(List<Sentence> sentences, double paragraphPause) {
+        double headingPause = headingPause(sentences, paragraphPause);
         double pauseBefore = Double.POSITIVE_INFINITY;
         boolean afterHeading = false;
         for (int i = 0; i < sentences.size(); i++) {
@@ -372,9 +423,238 @@ final class BookFormatter {
             Sentence next = i + 1 < sentences.size() ? sentences.get(i + 1) : null;
             // A recording that starts in mid-speech starts with a scrap of a sentence, not with a title.
             boolean scrap = i == 0 && s.start < MIN_LEAD_IN;
-            s.heading = s.opensParagraph && !afterHeading && isHeading(s, next, scrap ? 0 : pauseBefore, headingPause);
+            s.heading = !s.standsApart() && !afterHeading && (s.opensParagraph
+                    && isHeading(s, next, scrap ? 0 : pauseBefore, headingPause)
+                    // A rule of thumb sums up a section, so a title after it needs no long pauses.
+                    || i > 0 && isRule(sentences.get(i - 1)) && next != null && next.words.size() > MAX_HEADING_WORDS
+                    && looksLikeTitle(s));
             afterHeading = s.heading;
             pauseBefore = s.pause;
+        }
+    }
+
+    private static boolean looksLikeTitle(Sentence s) {
+        if (s.words.size() < 2 || s.words.size() > MAX_HEADING_WORDS || s.speaker != null) return false;
+        if (!s.last().endsWith(".") || s.text().contains(",") || NOT_TITLES.contains(stem(s.first()))
+                || key(s.last()).equals("later")) return false;
+        for (String word : s.words) if (FINITE_VERBS.contains(key(word))) return false;
+        return true;
+    }
+
+    /** Finds "Reasons to stay." and the lines that follow it. */
+    private void markLists(List<Sentence> sentences) {
+        for (int i = 0; i + 1 < sentences.size(); i++) {
+            Sentence title = sentences.get(i);
+            if (title.speaker != null) continue;
+            splitAfterListTitle(sentences, i);
+            if (!isListTitle(title.words)) continue;
+            int end = i + 1;
+            while (end < sentences.size() && isItem(sentences, i + 1, end)) end++;
+            if (end - i <= 2) continue;
+            boolean quoted = isSpeech(title, sentences.subList(i + 1, end));
+            List<Sentence> items = items(sentences.subList(i + 1, end));
+            if (quoted) for (Sentence item : items) quote(item);
+            sentences.subList(i + 1, end).clear();
+            sentences.addAll(i + 1, items);
+            end = i + 1 + items.size();
+            title.listTitle = true;
+            title.words.set(title.words.size() - 1, clean(title.last()) + ":");
+            if (end < sentences.size()) sentences.get(end).opensParagraph = true;
+            i = end - 1;
+        }
+    }
+
+    /** The recognizer may write "Reasons to stay: The weather is nice." */
+    private static void splitAfterListTitle(List<Sentence> sentences, int i) {
+        Sentence s = sentences.get(i);
+        for (int w = 2; w + 1 < s.words.size() && w < MAX_LIST_TITLE_WORDS; w++) {
+            boolean ends = s.words.get(w).endsWith(":")
+                    || s.words.get(w).endsWith(",") && s.pauses.size() > w && s.pauses.get(w) >= MIN_PARAGRAPH_PAUSE;
+            if (!ends || !isListTitle(s.words.subList(0, w + 1))) continue;
+            sentences.add(i + 1, splitOff(s, w + 1));
+            return;
+        }
+    }
+
+    /** Cuts a sentence in two and returns the part that starts with the given word. */
+    private static Sentence splitOff(Sentence s, int from) {
+        Sentence rest = new Sentence();
+        rest.start = s.start;
+        rest.pause = s.pause;
+        rest.words.addAll(s.words.subList(from, s.words.size()));
+        rest.pauses.addAll(s.pauses.subList(from, s.pauses.size()));
+        rest.words.set(0, TranscriptFormatter.capitalize(rest.first()));
+        s.pause = s.pauses.get(from - 1);
+        s.words.subList(from, s.words.size()).clear();
+        s.pauses.subList(from, s.pauses.size()).clear();
+        s.words.set(from - 1, clean(s.last()) + ".");
+        return rest;
+    }
+
+    private static boolean isListTitle(List<String> words) {
+        boolean genitive = LISTED_WITH_GENITIVE.contains(key(words.get(0)));
+        if (words.size() < (genitive ? 2 : 3) || words.size() > MAX_LIST_TITLE_WORDS) return false;
+        if (!words.get(words.size() - 1).matches(".*[.,:]")) return false;
+        if (genitive && words.size() == 2 && !words.get(1).matches(".*[.:]")) return false;
+        for (int i = 0; i < words.size() - 1; i++) if (words.get(i).matches(".*[,:]")) return false;
+        int noun = LISTED.contains(key(words.get(0))) ? 0 : 1;
+        if (!LISTED.contains(key(words.get(noun))) 
+                || !genitive && !AFTER_LISTED.contains(key(words.get(noun + 1)))) return false;
+        if (noun == 1 && (NOT_TITLES.contains(key(words.get(0))) || DETERMINERS.contains(key(words.get(0))))) return false;
+        for (int i = 1; i < words.size(); i++) {
+            String word = key(words.get(i));
+            boolean asked = MODALS.contains(word) && key(words.get(i - 1)).matches("you|that"); // "Questions you should ask"
+            if (FINITE_VERBS.contains(word) && !asked) return false;
+        }
+        return true;
+    }
+
+    /** Whether sentence i belongs to the list that starts at the first one. When in doubt, the list is over. */
+    private boolean isItem(List<Sentence> sentences, int first, int i) {
+        Sentence s = sentences.get(i);
+        if (s.speaker != null || s.words.size() > MAX_ITEM_WORDS || isListTitle(s.words) || isRule(s)) return false;
+        if (s.last().endsWith("?")) return true;
+        if (i > first && sentences.get(i - 1).pause > 1.6 * usualPause(sentences.subList(first, i))) return false;
+        String title = key(sentences.get(first - 1).first());
+        if (INSTRUCTIONS.contains(title)) return isFragment(s, MAX_STATED_ITEM_WORDS);
+        boolean onlyQuestions = i - first >= 2;
+        for (Sentence before : sentences.subList(first, i)) onlyQuestions &= before.last().endsWith("?");
+        if (onlyQuestions) return s.words.size() <= 2 && isFragment(s, 2); // "Go on."
+        if (i + 1 < sentences.size() && isTag(s, sentences.get(i + 1))) return true;
+        return !polish && addresses(s, i + 1 == sentences.size())
+                || isFragment(s, polish ? MAX_POLISH_FRAGMENT_WORDS : MAX_FRAGMENT_WORDS);
+    }
+
+    /** "Trouble sleeping.", "Add the salt." */
+    private boolean isFragment(Sentence s, int maxWords) {
+        String opener = stem(s.first());
+        if (s.words.size() > maxWords || DETERMINERS.contains(opener) || CONNECTIVES.contains(opener)
+                || NOT_TITLES.contains(opener) && !opener.equals("go") || opener.equals("because")) return false;
+        for (String word : s.words) {
+            if (FINITE_VERBS.contains(key(word))) return false;
+            if (polish && key(word).matches("się|nikt|.{2,}(ł|ła|ło|li|ły)")) return false; // "Matka płakała."
+        }
+        return true;
+    }
+
+    /** "Tell me more.", "I bet it hurt." But "I learned it later." is the narrator's. */
+    private static boolean addresses(Sentence s, boolean recordingEnds) {
+        int count = s.words.size();
+        if (count > MAX_STATED_ITEM_WORDS || POINTS_BACK.contains(stem(s.first()))) return false;
+        boolean found = key(s.last()).equals("you");
+        for (int i = 0; i < Math.min(5, count); i++) {
+            String word = key(s.words.get(i));
+            if (i < 3 && !recordingEnds && (PAST.contains(word) || word.length() > 4 && word.endsWith("ed"))) return false;
+            found |= word.equals("me") || i < 3 && (SPOKEN.contains(word) || word.equals("i"));
+        }
+        return found;
+    }
+
+    /** Whether the lines are things to say, which books put in quotation marks. */
+    private boolean isSpeech(Sentence title, List<Sentence> lines) {
+        if (key(title.first()).matches("questions|phrases|pytania|zwroty")) return true;
+        for (int i = 0; i < lines.size(); i++) {
+            Sentence s = lines.get(i);
+            if (!s.last().endsWith("?") && (polish || !addresses(s, i + 1 == lines.size()))
+                    && !(i + 1 < lines.size() && isTag(s, lines.get(i + 1)))) return false;
+        }
+        return true;
+    }
+
+    private static double usualPause(List<Sentence> sentences) {
+        List<Double> pauses = new ArrayList<>();
+        for (Sentence s : sentences) pauses.add(s.pause);
+        Collections.sort(pauses);
+        return pauses.get(pauses.size() / 2);
+    }
+
+    /** Lines of a list are told apart by pauses, because the recognizer guesses at their punctuation. */
+    private List<Sentence> items(List<Sentence> sentences) {
+        double usual = usualPause(sentences);
+        List<Sentence> parts = new ArrayList<>();
+        for (Sentence s : sentences) {
+            Sentence rest = s;
+            for (int w = 0; w + 1 < rest.words.size(); w++) {
+                if (!rest.words.get(w).endsWith(",") || rest.pauses.get(w) < Math.max(LABEL_PAUSE, usual * ITEM_COMMA_RATIO)
+                        || w < 1) continue;
+                Sentence before = rest;
+                rest = splitOff(before, w + 1);
+                parts.add(before);
+                w = -1;
+            }
+            parts.add(rest);
+        }
+        List<Sentence> items = new ArrayList<>();
+        for (Sentence s : parts) {
+            Sentence before = items.isEmpty() ? null : items.get(items.size() - 1);
+            s.item = true;
+            if (before == null || !sameItem(before, s, usual)) {
+                items.add(s);
+                continue;
+            }
+            if (OR.contains(key(s.first()))) {
+                before.words.set(before.words.size() - 1, clean(before.last()) + ",");
+                s.words.set(0, s.first().toLowerCase(Locale.ROOT));
+            }
+            before.words.addAll(s.words);
+            before.pauses.addAll(s.pauses);
+            before.pause = s.pause;
+        }
+        return items;
+    }
+
+    private static boolean sameItem(Sentence before, Sentence s, double usual) {
+        if (OR.contains(key(s.first()))) return true;
+        if (before.last().endsWith("?")) return false;
+        return before.pause < usual * (isTag(before, s) ? 0.95 : ITEM_JOIN_RATIO);
+    }
+
+    /** "I built an app. Do you like it?" */
+    private static boolean isTag(Sentence before, Sentence s) {
+        return !before.last().endsWith("?") && s.last().endsWith("?") && s.words.size() <= 5 && s.speaker == null;
+    }
+
+    private void quote(Sentence s) {
+        if (s.text().matches(".*[„“”].*")) return;
+        s.words.set(0, openingQuote() + s.first());
+        closeQuote(s);
+    }
+
+    /** In Polish the full stop goes after the closing quotation mark. */
+    private void closeQuote(Sentence s) {
+        String word = s.last();
+        s.words.set(s.words.size() - 1, polish && word.endsWith(".")
+                ? word.substring(0, word.length() - 1) + "”." : word + "”");
+    }
+
+    private static boolean isRule(Sentence s) {
+        return s.words.size() > 4 && s.text().matches("(?i)rule of thumb[,:.]? .*")
+                && !FINITE_VERBS.contains(key(s.words.get(3)))
+                // "Rule of thumb estimates are often wrong."
+                && (s.words.get(2).matches(".*[,:.]") || !FINITE_VERBS.contains(key(s.words.get(4))));
+    }
+
+    /** "Rule of thumb. Ideas come first." is one sentence. */
+    private static void joinRules(List<Sentence> sentences) {
+        for (int i = 0; i + 1 < sentences.size(); i++) {
+            Sentence s = sentences.get(i);
+            Sentence next = sentences.get(i + 1);
+            if (!s.text().equals("Rule of thumb.") || next.speaker != null) continue;
+            s.words.addAll(next.words);
+            s.pauses.addAll(next.pauses);
+            s.pause = next.pause;
+            sentences.remove(i + 1);
+        }
+    }
+
+    /** "Rule of thumb ideas come first." is "Rule of thumb: Ideas come first." */
+    private static void setOffRules(List<Sentence> sentences) {
+        for (int i = 0; i < sentences.size(); i++) {
+            Sentence s = sentences.get(i);
+            if (s.speaker != null || s.standsApart() || !isRule(s)) continue;
+            s.words.set(2, "thumb:");
+            s.words.set(3, TranscriptFormatter.capitalize(s.words.get(3)));
+            s.rule = true;
         }
     }
 
@@ -382,7 +662,7 @@ final class BookFormatter {
         for (int i = 0; i + 1 < sentences.size(); i++) {
             Sentence s = sentences.get(i);
             Sentence next = sentences.get(i + 1);
-            s.introduces = next.speaker != null && s.speaker == null && !s.heading && s.last().endsWith(".")
+            s.introduces = next.speaker != null && s.speaker == null && !s.standsApart() && s.last().endsWith(".")
                     && (s.opensParagraph && s.words.size() <= MAX_INTRODUCTION_WORDS
                     || key(s.last()).equals(key(next.speaker)));
             if (s.introduces) s.words.set(s.words.size() - 1, clean(s.last()) + ":");
@@ -400,19 +680,18 @@ final class BookFormatter {
         for (int i = 0; i < sentences.size(); i++) {
             Sentence s = sentences.get(i);
             if (s.speaker != null || s.opensParagraph) inTurn = s.speaker != null;
-            int from = inTurn || s.heading ? -1 : reportedSpeech(s);
+            int from = inTurn || s.standsApart() ? -1 : reportedSpeech(s);
             if (from < 0) continue;
             int last = i;
             while (last + 1 < sentences.size() && !sentences.get(last + 1).opensParagraph
+                    && !sentences.get(last + 1).standsApart()
                     && stillSpeaking(sentences.get(last), sentences.get(last + 1), pausesDiffer)
                     && reportedSpeech(sentences.get(last + 1)) < 0) last++;
             if (last - i >= MAX_QUOTED_SENTENCES) last = i; // no telling where it ends
             if (polish) s.words.set(from - 1, clean(s.words.get(from - 1)) + ":");
             s.words.set(from, openingQuote() + TranscriptFormatter.capitalize(s.words.get(from)));
             Sentence end = sentences.get(last);
-            String word = end.last();
-            end.words.set(end.words.size() - 1, polish && word.endsWith(".")
-                    ? word.substring(0, word.length() - 1) + "”." : word + "”");
+            closeQuote(end);
             end.quoteEnds = true;
             for (int j = i; j < last; j++) sentences.get(j).quoteGoesOn = true;
             i = last;
@@ -446,9 +725,14 @@ final class BookFormatter {
             int verb = i >= 2 && OBJECTS.contains(key(s.words.get(i))) ? i - 1 : i; // "she told me,"
             if (!SAYING.contains(key(s.words.get(verb)))) continue;
             String subject = s.words.get(verb - 1);
-            boolean somebody = SUBJECTS.contains(key(subject)) || Character.isUpperCase(subject.codePointAt(0));
+            boolean somebody = SUBJECTS.contains(key(subject)) || Character.isUpperCase(subject.codePointAt(0))
+                    || verb >= 2 && DETERMINERS.contains(key(s.words.get(verb - 2)));
             boolean aside = verb >= 2 && ASIDES.contains(key(s.words.get(verb - 2))); // "as I said,"
-            if (somebody && !aside && !NOT_SAID.contains(next) && !next.endsWith("ly") && !next.endsWith("ing")) {
+            // "The plan, the author explained, is simple."
+            boolean inserted = verb >= 3 && s.words.get(verb - 3).endsWith(",") && !SUBJECTS.contains(key(subject))
+                    && DETERMINERS.contains(key(s.words.get(verb - 2))) && !CLAUSE_OPENERS.contains(key(s.first()))
+                    || FINITE_VERBS.contains(next) && !s.last().endsWith("?");
+            if (somebody && !aside && !inserted && !NOT_SAID.contains(next) && !next.endsWith("ly") && !next.endsWith("ing")) {
                 return i + 1;
             }
         }
@@ -474,11 +758,13 @@ final class BookFormatter {
         while (from < sentences.size()) {
             Sentence first = sentences.get(from);
             int to = from + 1;
-            if (first.heading) {
+            if (first.standsApart() || first.rule) {
+                first.opensParagraph = true;
                 from = to;
                 continue;
             }
-            while (to < sentences.size() && sentences.get(to).speaker == null && !sentences.get(to).heading
+            while (to < sentences.size() && sentences.get(to).speaker == null && !sentences.get(to).standsApart()
+                    && !sentences.get(to).rule
                     && !(sentences.get(to).introduces && sentences.get(to).opensParagraph)
                     && !(first.speaker != null && sentences.get(to).opensParagraph)) to++;
             if (first.speaker == null) group(sentences.subList(from, to), mean, deviation, conversation);
@@ -530,14 +816,15 @@ final class BookFormatter {
     private double breakScore(Sentence before, Sentence after, double mean, double deviation) {
         if (before.quoteGoesOn) return -10;
         double score = Math.max(-1.5, Math.min(2.5, (logPause(before) - mean) / deviation));
-        String opener = key(after.first());
+        String opener = stem(after.first());
         String openers = after.words.size() > 1 ? opener + " " + key(after.words.get(1)) : opener;
         Set<String> continues = polish ? POLISH_CONTINUES : CONTINUES;
         if (TURNS.contains(opener) || TURNS.contains(openers)) return score + 1.5;
         if (continues.contains(opener) || continues.contains(openers)) score -= 1.2;
         else if ((polish ? POLISH_REFERS_BACK : REFERS_BACK).contains(opener)) score -= 0.4;
         if (OPENS.contains(opener)) score += 0.6;
-        if (after.words.size() <= 3) score -= 0.8; // an afterthought, like "Dig."
+        if (after.text().matches("\\S+\\?")) score -= 1.5; // "What?"
+        else if (after.words.size() <= 3) score -= 0.8; // an afterthought, like "Dig."
         if (before.last().endsWith("?")) score -= after.last().endsWith("?") ? 1.5 : 0.5;
         if (before.quoteEnds) score -= after.quoteGoesOn || after.quoteEnds ? 2 : 0.8; // an answer
         return score;
@@ -553,12 +840,16 @@ final class BookFormatter {
         String speaker = null;
         double start = 0;
         for (Sentence s : sentences) {
-            if (s.opensParagraph || s.speaker != null || s.heading) {
+            if (s.opensParagraph || s.speaker != null || s.standsApart()) {
                 add(blocks, speaker, text, start);
                 speaker = s.speaker;
                 start = s.start;
                 if (s.heading) {
                     blocks.add(new Block(Kind.HEADING, null, clean(s.text()), s.start));
+                    continue;
+                }
+                if (s.listTitle || s.item) {
+                    blocks.add(new Block(s.item ? Kind.ITEM : Kind.SUBHEADING, null, s.text(), s.start));
                     continue;
                 }
             }
@@ -612,6 +903,11 @@ final class BookFormatter {
 
     private static String key(String text) {
         return clean(text).toLowerCase(Locale.ROOT);
+    }
+
+    /** "That’s" counts as "that". */
+    private static String stem(String text) {
+        return key(text).replaceAll("’(s|re|ve|ll|d|m)$", "");
     }
 
     private static Set<String> set(String... values) {

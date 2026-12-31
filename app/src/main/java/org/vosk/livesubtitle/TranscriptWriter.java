@@ -102,12 +102,13 @@ final class TranscriptWriter {
      *
      * @param draft whether an even better version may follow
      */
-    void rewrite(List<BookFormatter.Block> blocks, boolean asDocument, boolean timestamps, boolean draft)
+    void rewrite(List<BookFormatter.Word> words, boolean polish, boolean asDocument, boolean timestamps, boolean draft)
             throws IOException {
+        List<BookFormatter.Block> blocks = new BookFormatter(polish).format(words);
         String base = name.substring(0, name.lastIndexOf('.')).replace(DRAFT, "") + (draft ? DRAFT : "");
         if (asDocument) {
             replaceWith(base + ".docx", TranscriptDocument.MIME_TYPE, stream ->
-                    TranscriptDocument.write(stream, title, subtitle, blocks, timestamps));
+                    TranscriptDocument.write(stream, title, subtitle, blocks, timestamps, words));
         } else {
             String text = title + "\n" + subtitle + "\n\n"
                     + BookLayout.plainText(blocks, TranscriptFormatter.FILE_WIDTH, timestamps);
